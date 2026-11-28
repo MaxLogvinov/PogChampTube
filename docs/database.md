@@ -283,7 +283,7 @@ PK `(subscriber_id, channel_id)`, FK → users / channels ON DELETE CASCADE, `CH
 `UNIQUE (video_id, reporter_id) WHERE status = 'open'` (частичный уникальный индекс): одна открытая жалоба от пользователя на видео. Сервис вставляет с `ON CONFLICT (video_id, reporter_id) WHERE status = 'open' DO NOTHING RETURNING id`, и отсутствие строки означает 409. Индекс очереди: `(status, created_at)`.
 
 ### moderation_actions (аудит-лог; у приложения нет кода, который его меняет или удаляет)
-id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `restore_video`, `ban_user`, `unban_user`, `change_role`, `resolve_report`, `reject_report`, `delete_comment`), `target_type` (`video`, `user`, `comment`, `report`), `target_id uuid`, `reason text ≤ 1000`, `details jsonb` (например, `{"from": "user", "to": "moderator"}`), `created_at`. Индекс `(created_at DESC)`. Записывается в той же транзакции, что и само действие.
+id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `restore_video`, `ban_user`, `unban_user`, `change_role`, `resolve_report`, `reject_report`, `delete_comment`, `view_video`), `target_type` (`video`, `user`, `comment`, `report`), `target_id uuid`, `reason text ≤ 1000`, `details jsonb` (например, `{"from": "user", "to": "moderator"}`), `created_at`. Индекс `(created_at DESC)`. Записывается в той же транзакции, что и само действие.
 
 ### jobs
 | Колонка | Тип | Ограничения |
@@ -307,6 +307,17 @@ PK `(video_id, viewer_key, day)`, `video_id` FK CASCADE. `viewer_key bytea` = `H
 Нужна, чтобы `complete` картинки принимал только ключ, который сервер выдал этому пользователю для этой цели.
 id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `video_id uuid NULL` FK → videos.id ON DELETE CASCADE, `raw_key text NOT NULL`, `status` (`pending`, `processing`, `done`, `failed`), `created_at`.
 `CHECK ((purpose = 'thumbnail') = (video_id IS NOT NULL))`. При выдаче политики на превью сервис проверяет `can_edit_video(user, video)`.
+
+## Роли и права в Postgres
+Права на уровне БД ограничивают ущерб, если через уязвимость ffmpeg кто-то выполнит код в worker (решение ревью этапа 1).
+
+| Роль | Кто использует | Права |
+|---|---|---|
+| `pct_owner` | `migrate` (Alembic), владелец всех объектов | DDL. Только при миграциях |
+| `pct_api` | api, seed | `SELECT, INSERT, UPDATE, DELETE` на все таблицы. Без DDL |
+| `pct_worker` | worker | `SELECT, UPDATE` на `jobs`, `DELETE` на `jobs`; `SELECT` + `UPDATE (status, failure_reason, hls_prefix, thumbnail_key, raw_key, duration_s, width, height, published_at, updated_at)` на `videos`; `SELECT, UPDATE (status)` на `image_uploads`; `SELECT` + `UPDATE (avatar_key, banner_key)` на `channels`; `DELETE` на `sessions` и `video_views` (уборка). Ничего больше: не видит `users.password_hash`, не создаёт сессии, не меняет роли |
+
+Роли создаёт init-скрипт Postgres при первом старте (пароли из `.env`). `GRANT` для каждой таблицы пишется **в той же миграции**, что её создаёт (скилл `db-migration`). Тест проверяет, что worker получает permission denied на `INSERT INTO sessions` и `UPDATE users`.
 
 ## Уборка
 Таймер в цикле worker (раз в сутки и при старте), без отдельного типа задачи. Он удаляет просроченные сессии, задачи `done` старше 7 дней и `video_views` старше 30 дней, а исчерпавшие попытки зависшие задачи переводит в `failed`.
