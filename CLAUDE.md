@@ -66,8 +66,12 @@ docs/                    plan, adr, architecture, database, security
 
 ## Команды (после этапа 2)
 ```
-docker compose up -d --build        # поднять стек локально
-docker compose run --rm api pytest  # тесты бэкенда
+./deploy.sh                                   # деплой на чистой Ubuntu (секреты, TLS, стек)
+./deploy.sh --skip-os-check --host 127.0.0.1  # то же локально (Windows/macOS с Docker)
+docker compose up -d --build --wait nginx api worker   # пересобрать и поднять уже настроенный стек
+docker compose --profile test run --rm --build tests   # тесты бэкенда (реальные Postgres и Garage)
+docker compose --profile test run --rm --no-deps tests sh -c "ruff check . && ruff format --check . && mypy app scripts tests"
+infra/scripts/smoke.sh https://127.0.0.1      # smoke инфраструктуры через nginx
 cd frontend && npm run lint && npm run typecheck && npm test
-./deploy.sh                         # деплой на чистой Ubuntu
 ```
+Шаблон `.env` лежит в `env.example` (имя без точки: `.env.*` закрыт правилом чтения в `.claude/settings.json`).
