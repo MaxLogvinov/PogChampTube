@@ -35,13 +35,17 @@ USER app
 
 FROM runtime AS api
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+# Trust X-Forwarded-* only from nginx (fixed address on the internal network, SEC-11).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header", \
+     "--proxy-headers", "--forwarded-allow-ips", "172.28.0.10"]
 
 FROM runtime AS worker
 USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o app -g app /work
+# /work is the scratch volume; a fresh named volume inherits this ownership.
 USER app
 CMD ["python", "-m", "app.worker"]
 

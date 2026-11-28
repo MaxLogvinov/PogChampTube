@@ -27,6 +27,20 @@ def _s3(key_id: str, secret: str) -> Any:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("env_var", ["OWNER_DATABASE_URL", "DATABASE_URL", "WORKER_DATABASE_URL"])
+async def test_app_roles_are_not_superusers(env_var: str) -> None:
+    engine = create_async_engine(os.environ[env_var])
+    try:
+        async with engine.connect() as conn:
+            is_super = await conn.scalar(
+                text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+            )
+    finally:
+        await engine.dispose()
+    assert is_super is False
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("env_var", ["DATABASE_URL", "WORKER_DATABASE_URL"])
 async def test_app_roles_cannot_run_ddl(env_var: str) -> None:
     engine = create_async_engine(os.environ[env_var])

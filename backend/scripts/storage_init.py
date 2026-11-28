@@ -31,6 +31,7 @@ ADMIN_URL = os.environ.get("GARAGE_ADMIN_URL", "http://garage:3903")
 S3_URL = os.environ.get("S3_ENDPOINT_URL", "http://garage:3900")
 ADMIN_TOKEN = os.environ["GARAGE_ADMIN_TOKEN"]
 CAPACITY_BYTES = 100 * 1024**3  # relative weight only: there is a single node
+TMP_OWNER_KEY_NAME = "storage-init-tmp-owner"
 RAW_EXPIRATION_DAYS = 2
 
 KEYS = {
@@ -57,10 +58,11 @@ def admin(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
 
 
 def admin_or_none(method: str, path: str) -> Any:
+    """Like admin(), but returns None when the object does not exist (404)."""
     try:
         return admin(method, path)
     except urllib.error.HTTPError as e:
-        if e.code in (400, 404):
+        if e.code == 404:
             return None
         raise
 
@@ -70,6 +72,8 @@ def wait_for_admin_api() -> None:
         try:
             admin("GET", "/v2/GetClusterStatus")
             return
+        except urllib.error.HTTPError:
+            raise  # reachable but refused (e.g. wrong admin token): fail fast
         except (urllib.error.URLError, ConnectionError, TimeoutError):
             time.sleep(1)
     sys.exit("storage-init: Garage admin API is not reachable")
@@ -101,8 +105,14 @@ def ensure_bucket(alias: str) -> str:
 
 
 def ensure_key(name: str, key_id: str, secret: str) -> None:
-    q = urllib.parse.urlencode({"id": key_id})
-    if admin_or_none("GET", f"/v2/GetKeyInfo?{q}") is not None:
+    q = urllib.parse.urlencode({"id": key_id, "showSecretKey": "true"})
+    existing = admin_or_none("GET", f"/v2/GetKeyInfo?{q}")
+    if existing is not None:
+        if existing.get("secretAccessKey") != secret:
+            sys.exit(
+                f"storage-init: key {name} exists with a different secret. "
+                "The .env does not match the storage volume (was .env regenerated?)."
+            )
         return
     admin(
         "POST",
@@ -125,8 +135,16 @@ def _grant(bucket_id: str, key_id: str, perms: dict[str, bool]) -> dict[str, Any
     return {"bucketId": bucket_id, "accessKeyId": key_id, "permissions": perms}
 
 
+def delete_leftover_tmp_keys() -> None:
+    """Remove temporary owner keys left by an interrupted previous run."""
+    for key in admin("GET", "/v2/ListKeys"):
+        if key.get("name") == TMP_OWNER_KEY_NAME:
+            admin("POST", f"/v2/DeleteKey?{urllib.parse.urlencode({'id': key['id']})}")
+            log.info("removed leftover temporary key %s", key["id"])
+
+
 def set_raw_lifecycle(raw_bucket_id: str) -> None:
-    tmp = admin("POST", "/v2/CreateKey", {"name": "storage-init-tmp-owner"})
+    tmp = admin("POST", "/v2/CreateKey", {"name": TMP_OWNER_KEY_NAME})
     key_id, secret = tmp["accessKeyId"], tmp["secretAccessKey"]
     try:
         admin(
@@ -164,7 +182,8 @@ def set_raw_lifecycle(raw_bucket_id: str) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     wait_for_admin_api()
-    ensure_layout()
+    ensure_layout()  # key and bucket APIs answer 500 until a layout is applied
+    delete_leftover_tmp_keys()
     bucket_ids = {alias: ensure_bucket(alias) for alias in GRANTS}
     for name, (key_id, secret) in KEYS.items():
         ensure_key(name, key_id, secret)

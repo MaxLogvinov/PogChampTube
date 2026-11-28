@@ -8,12 +8,14 @@
 # Idempotent (DEP-02): re-running keeps the existing .env, secrets, certificate and data.
 set -Eeuo pipefail
 export MSYS_NO_PATHCONV=1 # Git Bash on Windows: do not mangle "/CN=..." style arguments
+trap 'printf "\033[1;31merror:\033[0m deploy.sh failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 cd "$(dirname "$0")"
 
 HOST=""
 SEED=1
 SKIP_OS_CHECK=0
+REISSUE_CERT=0
 CERT_DIR="infra/nginx/certs"
 NGINX_UID=101 # "nginx" user inside the official nginx image
 
@@ -71,6 +73,19 @@ check_os() {
     esac
 }
 
+check_compose_version() {
+    # `up --wait` together with one-shot dependencies needs a recent Compose v2.
+    local v major minor
+    v="$(docker_cmd compose version --short 2>/dev/null || true)"
+    v="${v#v}"
+    major="${v%%.*}"
+    minor="${v#*.}"
+    minor="${minor%%.*}"
+    if [ -z "$v" ] || [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 21 ]; }; then
+        die "Docker Compose >= 2.21 is required (found: ${v:-none}). Update Docker."
+    fi
+}
+
 install_docker() {
     if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
         log "Docker is already installed: $(docker --version)"
@@ -92,12 +107,17 @@ install_docker() {
     $SUDO systemctl enable --now docker
 }
 
+env_value() { # key -> value from .env (empty if missing)
+    { grep -E "^$1=" .env 2>/dev/null || true; } | head -n1 | cut -d= -f2-
+}
+
 detect_host() {
     if [ -n "$HOST" ]; then
+        validate_host
         return
     fi
     if [ -f .env ]; then
-        HOST="$(grep -E '^PUBLIC_HOST=' .env | cut -d= -f2-)"
+        HOST="$(env_value PUBLIC_HOST)"
     fi
     if [ -z "$HOST" ] && command -v ip >/dev/null 2>&1; then
         HOST="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}' | head -n1)"
@@ -106,16 +126,37 @@ detect_host() {
         HOST="$(hostname -I 2>/dev/null | awk '{print $1}')"
     fi
     [ -n "$HOST" ] || die "cannot detect the server address, pass --host <ip-or-name>"
+    validate_host
+    if [[ "$HOST" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]; then
+        warn "detected a private address ($HOST). On a cloud VM pass --host <public IP>."
+    fi
+}
+
+validate_host() {
+    # Goes into .env, the certificate and the origin check: allow only plain hostnames / IPv4.
+    [[ "$HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] || die "invalid --host: $HOST"
 }
 
 rand_hex() { openssl rand -hex "$1"; }
 
+REQUIRED_ENV_KEYS="PUBLIC_HOST PUBLIC_ORIGIN POSTGRES_DB POSTGRES_PASSWORD PG_OWNER_PASSWORD PG_API_PASSWORD PG_WORKER_PASSWORD GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN GARAGE_METRICS_TOKEN S3_API_KEY_ID S3_API_SECRET S3_WORKER_KEY_ID S3_WORKER_SECRET VIEW_KEY_SECRET"
+
 generate_env() {
     if [ -f .env ]; then
-        log "Keeping the existing .env (secrets are not regenerated)"
-        if ! grep -qE "^PUBLIC_HOST=${HOST}\$" .env; then
-            warn "--host differs from PUBLIC_HOST in .env; .env wins. Delete .env and the certificate to change the address."
-            HOST="$(grep -E '^PUBLIC_HOST=' .env | cut -d= -f2-)"
+        log "Keeping the existing .env (secrets are never regenerated: they must match the data volumes)"
+        local key
+        for key in $REQUIRED_ENV_KEYS; do
+            [ -n "$(env_value "$key")" ] ||
+                die ".env has no $key (created by an older version). Back up and recreate the stand: docker compose down -v && rm .env, then re-run."
+        done
+        local current
+        current="$(env_value PUBLIC_HOST)"
+        if [ "$current" != "$HOST" ]; then
+            # Only the address changes; secrets stay. The certificate is reissued below.
+            log "Changing the public address: $current -> $HOST"
+            sed -i.bak -e "s|^PUBLIC_HOST=.*|PUBLIC_HOST=${HOST}|" -e "s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=https://${HOST}|" .env
+            chmod 600 .env .env.bak
+            REISSUE_CERT=1
         fi
         return
     fi
@@ -128,13 +169,14 @@ PUBLIC_HOST=${HOST}
 PUBLIC_ORIGIN=https://${HOST}
 
 POSTGRES_DB=pogchamptube
-POSTGRES_USER=pct_owner
 POSTGRES_PASSWORD=$(rand_hex 24)
+PG_OWNER_PASSWORD=$(rand_hex 24)
 PG_API_PASSWORD=$(rand_hex 24)
 PG_WORKER_PASSWORD=$(rand_hex 24)
 
 GARAGE_RPC_SECRET=$(rand_hex 32)
 GARAGE_ADMIN_TOKEN=$(rand_hex 32)
+GARAGE_METRICS_TOKEN=$(rand_hex 32)
 S3_API_KEY_ID=GK$(rand_hex 12)
 S3_API_SECRET=$(rand_hex 32)
 S3_WORKER_KEY_ID=GK$(rand_hex 12)
@@ -147,7 +189,7 @@ EOF
 }
 
 generate_cert() {
-    if [ -f "$CERT_DIR/server.crt" ] && [ -f "$CERT_DIR/server.key" ]; then
+    if [ "$REISSUE_CERT" -eq 0 ] && [ -f "$CERT_DIR/server.crt" ] && [ -f "$CERT_DIR/server.key" ]; then
         log "Keeping the existing TLS certificate"
         return
     fi
@@ -199,6 +241,7 @@ seed() {
 main() {
     check_os
     install_docker
+    check_compose_version
     command -v openssl >/dev/null 2>&1 || die "openssl is required"
     detect_host
     generate_env
