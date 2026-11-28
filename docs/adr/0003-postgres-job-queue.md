@@ -14,8 +14,9 @@ UPDATE jobs SET status = 'running', attempts = attempts + 1,
        locked_until = now() + :timeout, updated_at = now()
 WHERE id = (
   SELECT id FROM jobs
-  WHERE (status = 'queued' AND run_after <= now())
-     OR (status = 'running' AND locked_until < now())
+  WHERE attempts < max_attempts
+    AND ((status = 'queued' AND run_after <= now())
+      OR (status = 'running' AND locked_until < now()))
   ORDER BY run_after
   FOR UPDATE SKIP LOCKED
   LIMIT 1)
@@ -23,8 +24,10 @@ RETURNING *;
 ```
 
 - Ретраи с экспоненциальным backoff через `run_after`, предел `max_attempts` (по умолчанию 3).
-- Зависшие задачи (процесс worker умер) снова доступны после `locked_until`.
-- Ошибки контента (ffprobe отверг файл) не ретраятся, сразу `failed`.
+- Зависшие задачи (процесс worker умер) снова доступны после `locked_until`. Задача, которая исчерпала попытки и зависла (например, файл, на котором worker падает по OOM), не захватывается: уборка worker переводит её и видео в `failed`. «Ядовитая» задача не крутится вечно.
+- `locked_until` = таймаут handler-а + запас: для транскодирования таймаут ffmpeg + 5 мин. Живую задачу второй worker не перехватит.
+- Ошибки контента (ffprobe отверг файл, таймаут ffmpeg) не ретраятся, сразу `failed`. Ретраятся только инфраструктурные ошибки (MinIO или БД недоступны).
+- Захват задачи и перевод видео в `processing` выполняются в одной транзакции.
 - Опрос раз в 1–2 с. `LISTEN/NOTIFY` не используем: при наших объёмах выигрыша нет, а это лишний код.
 
 ## Последствия

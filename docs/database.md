@@ -1,6 +1,6 @@
 # База данных
 
-PostgreSQL 16. Схема меняется только миграциями Alembic (скилл `db-migration`). Расширения: `citext` (регистронезависимые email и handle), `pg_trgm` (поиск).
+PostgreSQL 16. Схема меняется только миграциями Alembic (скилл `db-migration`). Расширения: `citext` (регистронезависимый email), `pg_trgm` (поиск).
 
 Общие правила:
 - PK — `uuid` (генерирует приложение, `uuid4`). Исключение: связующие таблицы с составным PK.
@@ -46,7 +46,7 @@ erDiagram
     }
     channels {
         uuid id PK "= users.id"
-        citext handle UK
+        text handle UK
         text title
         text description
         text avatar_key
@@ -140,7 +140,7 @@ erDiagram
         uuid id PK
         uuid user_id FK
         image_purpose purpose
-        uuid target_id
+        uuid video_id FK
         text raw_key
         image_upload_status status
     }
@@ -156,11 +156,11 @@ erDiagram
 | password_hash | text | NOT NULL (Argon2id, PHC-строка) |
 | role | `user_role` (`user`, `moderator`, `admin`) | NOT NULL DEFAULT `user` |
 | is_banned | boolean | NOT NULL DEFAULT false |
-| failed_login_count | integer | NOT NULL DEFAULT 0 |
-| login_locked_until | timestamptz | NULL — временная блокировка после серии неудачных входов |
+| failed_login_count | integer | NOT NULL DEFAULT 0 — неудачные входы **подряд**, успешный вход сбрасывает в 0 |
+| login_locked_until | timestamptz | NULL — при 10-й неудаче подряд ставится `now() + 15 min`, счётчик сбрасывается |
 | created_at, updated_at | timestamptz | NOT NULL |
 
-Публичного имени у `users` нет: публичная идентичность пользователя — его канал (`@handle`, `title`). Это убирает дублирование `username`/`handle` (см. вопрос к ревью).
+Публичного имени у `users` нет: публичная идентичность пользователя — его канал (`@handle`, `title`). Это убирает дублирование `username`/`handle`, которое было в плане (отклонение от плана, вынесено на ревью этапа 1).
 
 ### channels
 Создаётся в той же транзакции, что и пользователь. **PK совпадает с `users.id`** (общий ключ 1:1), поэтому «нельзя подписаться на себя» выражается простым `CHECK`.
@@ -168,7 +168,7 @@ erDiagram
 | Колонка | Тип | Ограничения |
 |---|---|---|
 | id | uuid | PK, FK → users.id ON DELETE CASCADE |
-| handle | citext | NOT NULL, UNIQUE, `CHECK (handle ~ '^[a-z0-9_]{3,30}$')` |
+| handle | text | NOT NULL, UNIQUE, `CHECK (handle ~ '^[a-z0-9_]{3,30}$')`. Сервис приводит к нижнему регистру до записи. Не `citext`: на нём `~` регистронезависим и CHECK пропустил бы `ABC` |
 | title | text | NOT NULL, 1–50 |
 | description | text | NOT NULL DEFAULT '', ≤ 1000 |
 | avatar_key, banner_key | text | NULL — ключ в `media` (`i/{uuid}.webp`) |
@@ -185,7 +185,7 @@ erDiagram
 | ip | inet | NULL |
 | user_agent | text | NULL, обрезается до 512 |
 
-Просроченные сессии удаляются периодической задачей worker (`purge_sessions`, раз в сутки).
+Просроченные сессии удаляет суточная уборка worker (см. [Уборка](#уборка)).
 
 ### videos
 | Колонка | Тип | Ограничения |
@@ -200,7 +200,7 @@ erDiagram
 | moderation_state | `moderation_state` (`ok`, `hidden`) | NOT NULL DEFAULT `ok` |
 | raw_key | text | NULL после обработки (исходник удаляется) |
 | hls_prefix | text | NULL до `ready` (`v/{id}/`) |
-| thumbnail_key | text | NULL до `ready`. Автоматическое `v/{id}/thumb.jpg` или своё `i/{uuid}.webp` |
+| thumbnail_key | text | NULL до `ready`. Автоматическое `v/{id}/thumb.jpg` или своё `v/{id}/thumb_{uuid}.webp`. Всегда под префиксом видео, чтобы превью подчинялось правам видео ([ADR-0008](adr/0008-media-delivery-auth-request.md)) |
 | duration_s, width, height | integer | NULL до `ready` |
 | views_count, likes_count, dislikes_count, comments_count | integer | NOT NULL DEFAULT 0, ≥ 0 |
 | published_at | timestamptz | NULL до первого `ready` |
@@ -210,7 +210,7 @@ erDiagram
 
 Индексы:
 - `ix_videos_feed` — `(published_at DESC, id DESC) WHERE status='ready' AND visibility='public' AND moderation_state='ok'` (частичный: главная лента и рекомендации).
-- `ix_videos_channel` — `(channel_id, published_at DESC)` (вкладка канала, «Мои видео»).
+- `ix_videos_channel` — `(channel_id, created_at DESC, id DESC)` («Мои видео» — там есть видео с `published_at IS NULL`). Вкладка канала фильтрует `ready` и сортирует по `published_at`, при наших объёмах этого индекса хватает.
 - `ix_videos_title_trgm` — `GIN (lower(title) gin_trgm_ops)` (поиск).
 
 Переходы статуса (state machine, enforced в сервисе условными `UPDATE … WHERE status = :from`):
@@ -227,11 +227,23 @@ stateDiagram-v2
     failed --> [*]
 ```
 
+- Захват задачи и `UPDATE videos SET status='processing' WHERE id=:id AND status IN ('queued','processing')` выполняются **в одной транзакции**. `processing` в условии нужен для повторного захвата зависшей задачи.
+- Финальный переход — `UPDATE videos SET status='ready', … WHERE id=:id AND status='processing'`. Если обновлено 0 строк (видео удалили во время обработки), worker сам удаляет загруженный префикс `v/{id}/`, чтобы не оставлять сирот в хранилище.
+
 ### video_access
 Allowlist приватного видео. PK `(video_id, user_id)`, оба FK ON DELETE CASCADE. Записи имеют смысл только при `visibility='private'`. При смене видимости они не удаляются, чтобы список сохранился при возврате в private.
 
 ### video_reactions
-PK `(user_id, video_id)`, `value smallint CHECK (value IN (-1, 1))`, `created_at`. Поставить реакцию — `INSERT … ON CONFLICT (user_id, video_id) DO UPDATE` с возвратом старого значения, после чего `likes_count` и `dislikes_count` корректируются по разнице в той же транзакции. Снять реакцию — `DELETE … RETURNING value`.
+PK `(user_id, video_id)`, `value smallint CHECK (value IN (-1, 1))`, `created_at`.
+
+Поставить реакцию одним выражением (старое значение `RETURNING` не возвращает, но при `value ∈ {−1, 1}` оно выводится):
+```sql
+INSERT INTO video_reactions (user_id, video_id, value) VALUES (:u, :v, :val)
+ON CONFLICT (user_id, video_id) DO UPDATE SET value = EXCLUDED.value
+  WHERE video_reactions.value <> EXCLUDED.value
+RETURNING (xmax = 0) AS inserted;
+```
+Нет строки — реакция уже такая, счётчики не трогаем. `inserted = true` — `+1` к счётчику новой реакции. `inserted = false` — переключение: `+1` новой, `−1` противоположной. Всё в той же транзакции. Снять реакцию — `DELETE … RETURNING value`, затем `−1` к соответствующему счётчику.
 
 ### comments
 | Колонка | Тип | Ограничения |
@@ -242,16 +254,18 @@ PK `(user_id, video_id)`, `value smallint CHECK (value IN (-1, 1))`, `created_at
 | parent_id | uuid | NULL, FK → comments.id ON DELETE CASCADE. Только корневой комментарий того же видео (проверяется в сервисе) |
 | body | text | NOT NULL, 1–2000 |
 | created_at | timestamptz | NOT NULL |
-| deleted_at | timestamptz | NULL — мягкое удаление. Если у комментария есть ответы, показывается «Комментарий удалён» |
+| deleted_at | timestamptz | NULL — мягкое удаление. Если у комментария есть живые ответы, показывается «Комментарий удалён» |
 
-Индексы: `(video_id, created_at DESC) WHERE parent_id IS NULL`, `(parent_id, created_at)`.
+Индексы: `(video_id, created_at DESC, id DESC) WHERE parent_id IS NULL`, `(parent_id, created_at, id)`.
+
+`videos.comments_count` считает **все живые** комментарии, корневые и ответы (как на YouTube): `+1` при создании, `−1` при мягком удалении. На удалённый комментарий ответить нельзя.
 
 ### subscriptions
 PK `(subscriber_id, channel_id)`, FK → users / channels ON DELETE CASCADE, `CHECK (subscriber_id <> channel_id)`, индекс `(channel_id)`. Подписка — `INSERT … ON CONFLICT DO NOTHING RETURNING`, и `subscribers_count + 1` только если строка вставлена.
 
 ### playlists / playlist_items
 - `playlists`: id PK, `channel_id` FK CASCADE, `title` 1–150, `description` ≤ 1000, `visibility` (`public`, `unlisted`, `private`), `created_at`, `updated_at`.
-- `playlist_items`: PK `(playlist_id, video_id)` (видео в плейлисте один раз), `position integer NOT NULL`, `added_at`. Индекс `(playlist_id, position)`. Порядок: `position, added_at`. Видео, невидимые текущему зрителю, отфильтровываются при выдаче той же `visible_videos_clause`.
+- `playlist_items`: PK `(playlist_id, video_id)` (видео в плейлисте один раз), `position integer NOT NULL`, `added_at`. Индекс `(playlist_id, position)`. Порядок: `position, added_at`. Видео, невидимые текущему зрителю, отфильтровываются при выдаче предикатом `viewable_videos_clause(viewer)` ([ADR-0011](adr/0011-centralized-policies-404.md)).
 
 ### reports
 | Колонка | Тип | Ограничения |
@@ -266,16 +280,16 @@ PK `(subscriber_id, channel_id)`, FK → users / channels ON DELETE CASCADE, `CH
 | resolved_at | timestamptz | NULL |
 | created_at | timestamptz | NOT NULL |
 
-`UNIQUE (video_id, reporter_id) WHERE status = 'open'` (частичный уникальный индекс): одна открытая жалоба от пользователя на видео. Индекс очереди: `(status, created_at)`.
+`UNIQUE (video_id, reporter_id) WHERE status = 'open'` (частичный уникальный индекс): одна открытая жалоба от пользователя на видео. Сервис вставляет с `ON CONFLICT (video_id, reporter_id) WHERE status = 'open' DO NOTHING RETURNING id`, и отсутствие строки означает 409. Индекс очереди: `(status, created_at)`.
 
-### moderation_actions (аудит-лог, только INSERT)
+### moderation_actions (аудит-лог; у приложения нет кода, который его меняет или удаляет)
 id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `restore_video`, `ban_user`, `unban_user`, `change_role`, `resolve_report`, `reject_report`, `delete_comment`), `target_type` (`video`, `user`, `comment`, `report`), `target_id uuid`, `reason text ≤ 1000`, `details jsonb` (например, `{"from": "user", "to": "moderator"}`), `created_at`. Индекс `(created_at DESC)`. Записывается в той же транзакции, что и само действие.
 
 ### jobs
 | Колонка | Тип | Ограничения |
 |---|---|---|
 | id | uuid | PK |
-| type | `job_type` (`transcode_video`, `process_image`, `delete_media`, `purge_sessions`) | NOT NULL |
+| type | `job_type` (`transcode_video`, `process_image`, `delete_media`) | NOT NULL |
 | payload | jsonb | NOT NULL (например, `{"video_id": "…"}`) |
 | status | `job_status` (`queued`, `running`, `done`, `failed`) | NOT NULL DEFAULT `queued` |
 | attempts / max_attempts | integer | NOT NULL DEFAULT 0 / 3 |
@@ -284,14 +298,18 @@ id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `rest
 | last_error | text | NULL, обрезается до 2000 |
 | created_at, updated_at | timestamptz | NOT NULL |
 
-Индекс захвата: `(run_after) WHERE status IN ('queued', 'running')`. Выполненные задачи старше 7 дней удаляет `purge_sessions` (та же суточная уборка).
+Индекс захвата: `(run_after) WHERE status IN ('queued', 'running')`. Захват берёт только задачи с `attempts < max_attempts`. Зависшую задачу, которая исчерпала попытки (например, файл, на котором worker падает по OOM), уборка переводит в `failed` вместе с видео. Иначе такая «ядовитая» задача крутилась бы вечно.
 
 ### video_views
-PK `(video_id, viewer_key, day)`, `video_id` FK CASCADE. `viewer_key bytea` = `sha256(user_id)` для вошедшего или `sha256(ip ‖ user_agent ‖ day ‖ secret)` для анонима (IP в открытом виде не хранится). `INSERT … ON CONFLICT DO NOTHING`, и `views_count + 1` только если строка вставлена: один просмотр на зрителя в сутки. Строки старше 30 дней удаляет суточная уборка.
+PK `(video_id, viewer_key, day)`, `video_id` FK CASCADE. `viewer_key bytea` = `HMAC-SHA256(secret, "u:" ‖ user_id)` для вошедшего или `HMAC-SHA256(secret, "a:" ‖ ip ‖ user_agent ‖ day)` для анонима (IP в открытом виде не хранится). `INSERT … ON CONFLICT DO NOTHING`, и `views_count + 1` только если строка вставлена: один просмотр на зрителя в сутки. Строки старше 30 дней удаляет уборка.
 
 ### image_uploads
 Нужна, чтобы `complete` картинки принимал только ключ, который сервер выдал этому пользователю для этой цели.
-id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `target_id uuid NULL` (video_id для `thumbnail`), `raw_key text NOT NULL`, `status` (`pending`, `processing`, `done`, `failed`), `created_at`.
+id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `video_id uuid NULL` FK → videos.id ON DELETE CASCADE, `raw_key text NOT NULL`, `status` (`pending`, `processing`, `done`, `failed`), `created_at`.
+`CHECK ((purpose = 'thumbnail') = (video_id IS NOT NULL))`. При выдаче политики на превью сервис проверяет `can_edit_video(user, video)`.
+
+## Уборка
+Таймер в цикле worker (раз в сутки и при старте), без отдельного типа задачи. Он удаляет просроченные сессии, задачи `done` старше 7 дней и `video_views` старше 30 дней, а исчерпавшие попытки зависшие задачи переводит в `failed`.
 
 ## Удаление данных
 - Удаление видео владельцем: `DELETE FROM videos` (каскадом уходят реакции, комментарии, allowlist, элементы плейлистов, просмотры, жалобы) + в той же транзакции задача `delete_media` с префиксом `v/{id}/` и `raw_key`.

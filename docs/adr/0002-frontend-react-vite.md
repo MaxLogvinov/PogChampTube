@@ -10,7 +10,8 @@
 - React 19 + Vite + TypeScript (strict), React Router (SPA), TanStack Query (кэш и инвалидация серверных данных), hls.js (плеер), CSS Modules.
 - Без UI-кита: вёрстка своя, повторяет раскладку YouTube (шапка с поиском, сворачиваемый сайдбар, сетка карточек, страница просмотра с рекомендациями справа), светлая и тёмная темы.
 - Шрифты и иконки лежат в бандле (inline SVG-компоненты), внешних CDN нет: это нужно и для CSP, и для работы без интернета.
-- ESLint с `react/no-danger`, запрет `eval`. Тесты: Vitest + Testing Library, e2e — Playwright.
+- ESLint с `react/no-danger`, запрет `eval`. Тесты: Vitest + Testing Library, e2e — Playwright. Это новые dev-зависимости, заявлены здесь и на ревью этапа 1.
+- hls.js запускает Web Worker из `blob:`-URL, поэтому в CSP нужен `worker-src 'self' blob:`.
 
 ## Последствия
 - (+) Сборка — набор статических файлов, nginx раздаёт их с долгим кэшем по хэшу имени.

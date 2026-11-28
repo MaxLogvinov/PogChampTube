@@ -7,16 +7,16 @@
 Приватные, необработанные и скрытые модерацией видео не должны отдаваться **ни на одном** уровне: ни плейлист, ни сегмент, ни превью. Отзыв доступа должен действовать сразу. При этом байты не должны идти через API, а бакеты MinIO остаются приватными ([ADR-0009](0009-object-storage-minio.md)).
 
 ## Решение
-- Все медиа-URL имеют вид `/media/v/{video_id}/<rest>` (видео и его превью) или `/media/i/{uuid}.webp` (аватары и баннеры).
+- Все медиа-URL имеют вид `/media/v/{video_id}/<rest>` (HLS и **любое** превью видео: автоматическое и своё) или `/media/i/{uuid}.webp` (только аватары и баннеры каналов — они публичны по определению). Своё превью хранится под префиксом видео (`v/{video_id}/thumb_{uuid}.webp`), поэтому подчиняется правам видео.
 - nginx для `location /media/` делает `auth_request /_media_auth`, который проксируется на `api:/internal/media-auth` с `X-Original-URI` и cookie.
 - API:
-  1. разбирает путь **строгим regex** (`^/media/v/(?P<id>[0-9a-f-]{36})/(?P<rest>(master|(360p|720p)/(index\.m3u8|seg_\d{5}\.ts))|thumb\.jpg)$` и аналогичный для `/media/i/`). Всё остальное получает 404, path traversal невозможен по построению;
+  1. разбирает путь **строгим regex**: `^/media/v/(?P<id>[0-9a-f-]{36})/(?P<rest>master\.m3u8|(360p|720p)/(index\.m3u8|seg_\d{5}\.ts)|thumb\.jpg|thumb_[0-9a-f]{32}\.webp)$` и `^/media/i/(?P<img>[0-9a-f]{32})\.webp$`. Всё остальное считается отказом, path traversal невозможен по построению;
   2. загружает видео и вызывает `policies.can_view_video(user, video)`;
   3. при успехе отвечает `204` с заголовком `X-Media-Upstream: /media/<key>?X-Amz-…` — presigned GET на **60 секунд**;
-  4. при неуспехе — `404`.
-- nginx: `auth_request_set $media_upstream $upstream_http_x_media_upstream; proxy_pass http://minio:9000$media_upstream;` с `proxy_set_header Host minio:9000` (как подписано). Заголовки ответа MinIO, раскрывающие лишнее, вырезаются.
+  4. при отказе по любой причине (нет видео, нет прав, не готово, скрыто, плохой путь) отвечает **`403`**. `auth_request` пропускает только 2xx, 401 и 403, а любой другой код subrequest-а nginx превращает в 500. Поэтому API не может ответить 404 напрямую. nginx переводит отказ в 404: `error_page 401 403 =404 /_media_404;`. Тело ответа такое же, как у несуществующего пути (VIS-02).
+- nginx: `auth_request_set $media_upstream $upstream_http_x_media_upstream; proxy_pass http://minio:9000$media_upstream;` с `proxy_set_header Host minio:9000` (как подписано). `proxy_pass` с переменной требует `resolver 127.0.0.11` (DNS Docker). Заголовки ответа MinIO, раскрывающие лишнее, вырезаются.
 - `/internal/*` закрыт снаружи: в nginx `location /internal/ { return 404; }`, вызывается только как `internal` subrequest.
-- Кэширование: `Cache-Control: private`. Сегменты `max-age=3600`, плейлисты `no-store`.
+- Кэширование: `Cache-Control: private`. Сегменты `max-age=3600`, плейлисты `no-store`. Отзыв доступа поэтому мгновенный для плейлистов и новых сегментов, но уже скачанные в кэш браузера сегменты остаются у зрителя (остаточный риск).
 
 ## Последствия
 - (+) Одна точка проверки прав (`policies`) для API и медиа. Отзыв доступа действует со следующего сегмента.

@@ -8,9 +8,9 @@
 
 ## Решение
 - Расширение `pg_trgm`, GIN-индекс `gin_trgm_ops` по `lower(title)`.
-- Запрос: `lower(title) ILIKE '%' || :q || '%'` (с экранированием `%`, `_`, `\`) **или** `word_similarity(:q, lower(title)) > 0.3`. Сортировка по `word_similarity DESC, views_count DESC`.
+- Запрос (`:q` приводится к нижнему регистру): `lower(title) ILIKE '%' || :q || '%'` (с экранированием `%`, `_`, `\`) **или** `:q <% lower(title)` (оператор word similarity с порогом `pg_trgm.word_similarity_threshold = 0.3`). Оба условия используют GIN-индекс. Функция `word_similarity(...) > 0.3` индекс не использует, поэтому её нет в `WHERE`. Сортировка по `word_similarity(:q, lower(title)) DESC, views_count DESC`.
 - Ищутся только видимые всем видео: `status='ready' AND visibility='public' AND moderation_state='ok'`. Unlisted и private в поиск не попадают никогда, даже для владельца.
-- Длина запроса 1–100 символов. Пагинация `limit/offset` с `offset ≤ 500` (релевантность не даёт стабильного keyset).
+- Длина запроса 1–100 символов. Пагинация `limit/offset` с `offset ≤ 500`. Это единственное исключение из курсорной пагинации ([architecture.md §5](../architecture.md#5-api--соглашения)): сортировка по релевантности не даёт стабильного keyset.
 
 ## Последствия
 - (+) Ноль новых компонентов, индекс обновляется транзакционно.
