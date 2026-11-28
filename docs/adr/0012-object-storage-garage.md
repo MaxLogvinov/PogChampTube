@@ -19,11 +19,12 @@
 ## Решение
 - **Garage** ([garagehq.deuxfleurs.fr](https://garagehq.deuxfleurs.fr/)) в фиксированной версии `dxflrs/garage:v2.6.0`. Один узел (`replication_factor = 1`), метаданные в SQLite, данные в docker volume. Во внутренней сети, наружу не публикуется. Admin API не открыт.
 - S3-клиент остаётся **boto3** (`signature_version=s3v4`, path-style, регион `garage`). Код приложения от смены хранилища не зависит.
-- Одноразовый контейнер **`storage-init`** (вместо `minio-init`) идемпотентно выполняет через `garage` CLI:
+- Официальный образ Garage — `scratch` с запуском от root. Мы перепаковываем статический бинарник в `alpine` с пользователем `garage` (uid 10001), чтобы сервер работал не от root (`infra/storage/Dockerfile`). Секреты `GARAGE_RPC_SECRET` и `GARAGE_ADMIN_TOKEN` передаются через env.
+- Одноразовый контейнер **`storage-init`** (вместо `minio-init`, скрипт `backend/scripts/storage_init.py` в образе api) идемпотентно выполняет через **Admin API v2** (порт 3903, только внутренняя сеть, Bearer-токен):
   1. назначает layout узлу;
   2. создаёт бакеты `raw` и `media`;
-  3. импортирует ключи `api` и `worker` из `.env` (`garage key import`);
-  4. выдаёт права;
+  3. импортирует ключи `api` и `worker` из `.env` (`ImportKey`);
+  4. выдаёт права (`AllowBucketKey`) и явно отзывает лишние (`DenyBucketKey`), чтобы повторный запуск сходился к нужному состоянию;
   5. ставит lifecycle на `raw` (удаление через 2 дня) временным ключом с правом owner, после чего этот ключ удаляет.
 - Права (у Garage модель на уровне «ключ × бакет»: read / write / owner):
 
