@@ -1,0 +1,37 @@
+# --- secrets / local env (never commit) ---
+.env
+.env.*
+!.env.example
+infra/nginx/certs/
+*.pem
+*.key
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- node / frontend ---
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# --- editors / OS ---
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- claude code: personal local overrides only (shared settings.json IS committed) ---
+.claude/settings.local.json
+
+# --- runtime data ---
+data/
+*.log
