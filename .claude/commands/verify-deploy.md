@@ -7,7 +7,7 @@ Base URL: $ARGUMENTS (default `https://localhost`). The certificate is self-sign
 
 Verify, reporting each step as ✅/❌ with the evidence (status code, relevant body excerpt):
 
-1. `docker compose ps` — all long-running services `healthy`, one-shot jobs (migrate, minio-init, seed) exited 0.
+1. `docker compose ps` — all long-running services `healthy`, one-shot jobs (migrate, storage-init, seed) exited 0.
 2. `GET /api/healthz` → 200; `GET /docs` → 200; `http://` redirects to `https://`.
 3. Only ports 80/443 are published (`docker compose ps --format '{{.Ports}}'`).
 4. Scenario via the API with a cookie jar and `X-Requested-With` header:

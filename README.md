@@ -4,4 +4,4 @@
 
 > 🚧 В разработке. План — [docs/plan.md](docs/plan.md).
 
-Стек: FastAPI · PostgreSQL · MinIO (S3) · ffmpeg/HLS · React + Vite · nginx · Docker Compose.
+Стек: FastAPI · PostgreSQL · Garage (S3) · ffmpeg/HLS · React + Vite · nginx · Docker Compose.

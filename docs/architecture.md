@@ -18,7 +18,7 @@ flowchart LR
         A[api<br/>FastAPI / uvicorn]
         W[worker<br/>тот же код, отдельный процесс]
         P[(PostgreSQL 16<br/>данные + очередь jobs)]
-        M[(MinIO<br/>raw · media)]
+        M[(Garage<br/>raw · media)]
     end
     B -- HTTPS --> N
     N -- /api/*, /docs --> A
@@ -37,10 +37,10 @@ flowchart LR
 | **api** | HTTP API (`/api/v1/*`), Swagger `/docs`, выдача presigned-политик, проверка прав, `/internal/media-auth` | не пропускает через себя байты видео и картинок |
 | **worker** | забирает задачи из `jobs`, ffprobe/ffmpeg → HLS 360p/720p + превью, перекодирование картинок (Pillow) | не принимает HTTP-запросы |
 | **PostgreSQL** | все данные, очередь задач, поиск (`pg_trgm`) | — |
-| **MinIO** | бакет `raw` — исходники загрузок, `media` — HLS, превью, аватары, баннеры. Оба приватные | — |
-| одноразовые | `migrate` (`alembic upgrade head`), `minio-init` (бакеты + пользователь приложения с минимальной политикой), `seed` (демо-данные) | — |
+| **Garage** | бакет `raw` — исходники загрузок, `media` — HLS, превью, аватары, баннеры. Оба приватные | — |
+| одноразовые | `migrate` (`alembic upgrade head`), `storage-init` (layout, бакеты, ключи api и worker с минимальными правами, lifecycle), `seed` (демо-данные) | — |
 
-Postgres и MinIO доступны только во внутренней docker-сети. Все контейнеры работают от non-root пользователя и имеют healthcheck.
+Postgres и Garage доступны только во внутренней docker-сети. Все контейнеры работают от non-root пользователя и имеют healthcheck.
 
 ## 3. Структура кода
 
@@ -80,7 +80,7 @@ sequenceDiagram
     participant N as nginx
     participant A as api
     participant P as Postgres
-    participant M as MinIO
+    participant M as Garage
     participant W as worker
     B->>N: POST /api/v1/videos {title, description, visibility}
     N->>A: proxy
@@ -100,9 +100,9 @@ sequenceDiagram
 ```
 
 - Ключ объекта генерирует сервер (бакет `raw`, ключ `{uuid}`), presigned-политика жёстко фиксирует ключ (`eq $key`), размер (`content-length-range`) и `starts-with $Content-Type video/`. Политика живёт 1 час.
-- nginx на `location = /upload/raw/` пропускает только `POST` (`limit_except POST { deny all; }`) и вырезает `Cookie` и `Authorization` перед MinIO, чтобы снаружи не было доступно остальное S3 API.
+- nginx на `location = /upload/raw/` пропускает только `POST` (`limit_except POST { deny all; }`) и вырезает `Cookie` и `Authorization` перед Garage, чтобы снаружи не было доступно остальное S3 API.
 - `complete` идемпотентен по смыслу: переход выполняется условным `UPDATE … WHERE status='uploading'`, поэтому повторный или параллельный вызов получает 409, а лишняя задача не создаётся.
-- Подписанная POST-политика не зависит от Host, поэтому браузер шлёт форму на тот же origin (`/upload/raw/`), а nginx переписывает путь в `/raw/` MinIO. CORS не нужен.
+- Подписанная POST-политика не зависит от Host, поэтому браузер шлёт форму на тот же origin (`/upload/raw/`), а nginx переписывает путь в `/raw/` Garage. CORS не нужен.
 
 ### 4.2 Обработка (worker)
 
@@ -113,7 +113,7 @@ sequenceDiagram
      - **`-format_whitelist mov,mp4,m4a,matroska,webm,avi,flv,mpegts,ogg`** — без этого вложенный HLS/concat-плейлист внутри «видео» прочитает локальные файлы (`/proc/self/environ`) через разрешённый `file`;
      - пустое окружение (`env={}`), таймаут, список аргументов.
    - Проверки по ffprobe: `format_name` из allowlist, ровно один видеопоток и не больше одного аудио, длительность ≤ 60 мин, стороны ≤ 4096 px, fps ≤ 60. Заголовкам контейнера доверять нельзя, поэтому ffmpeg дополнительно обрезает выход `-t 3600`.
-3. Ошибка: если `attempts < max_attempts` и ошибка инфраструктурная (MinIO, БД), задача возвращается в `queued` с `run_after = now() + backoff`. Ошибка контента (ffprobe отверг файл, таймаут ffmpeg) не ретраится. Финальная ошибка ставит `videos.status=failed` с пользовательской причиной (без stderr ffmpeg).
+3. Ошибка: если `attempts < max_attempts` и ошибка инфраструктурная (Garage, БД), задача возвращается в `queued` с `run_after = now() + backoff`. Ошибка контента (ffprobe отверг файл, таймаут ffmpeg) не ретраится. Финальная ошибка ставит `videos.status=failed` с пользовательской причиной (без stderr ffmpeg).
 4. Исходник в `raw` удаляется после успешной обработки. Если видео удалили во время обработки, финальный `UPDATE` затрагивает 0 строк, и worker удаляет то, что успел загрузить.
 5. Суточная уборка — таймер в цикле worker ([database.md](database.md#уборка)).
 
@@ -127,13 +127,13 @@ sequenceDiagram
     participant B as Browser (hls.js)
     participant N as nginx
     participant A as api /internal/media-auth
-    participant M as MinIO
+    participant M as Garage
     B->>N: GET /media/v/{video_id}/720p/seg_00003.ts (cookie)
     N->>A: auth_request (X-Original-URI, Cookie)
     A->>A: разбор пути строгим regex → policies.can_view_video(user, video)
     alt доступ есть
         A-->>N: 204 + X-Media-Upstream: /media/v/{id}/720p/seg_00003.ts?X-Amz-…(presigned GET, 60 с)
-        N->>M: proxy_pass http://minio:9000$upstream
+        N->>M: proxy_pass http://garage:3900$upstream
         M-->>B: 200 bytes
     else нет доступа / нет видео / не готово / скрыто / плохой путь
         A-->>N: 403 (auth_request понимает только 2xx/401/403)
@@ -141,11 +141,11 @@ sequenceDiagram
     end
 ```
 
-- Бакет `media` остаётся приватным: nginx не имеет ключей MinIO и ходит в него только по короткоживущей presigned-ссылке, которую API выдаёт в ответе `auth_request` ([ADR-0008](adr/0008-media-delivery-auth-request.md)).
+- Бакет `media` остаётся приватным: nginx не имеет ключей Garage и ходит в него только по короткоживущей presigned-ссылке, которую API выдаёт в ответе `auth_request` ([ADR-0008](adr/0008-media-delivery-auth-request.md)).
 - Права проверяются на **каждом** запросе (плейлист, сегмент, превью). Если сменить видимость, забанить пользователя или скрыть видео, это подействует со следующего сегмента.
 - Аватары и баннеры каналов (`/media/i/{uuid}.webp`) проходят ту же цепочку, политика для них всегда разрешает доступ. Превью видео (и автоматическое, и своё) лежат **только** под `/media/v/{video_id}/` и подчиняются правам видео.
 - Ответы медиа кэшируются браузером как `private`, сегменты — с `max-age`. Плейлисты не кэшируются. Уже скачанные в кэш сегменты отзыв доступа не стирает (остаточный риск, [ADR-0008](adr/0008-media-delivery-auth-request.md)).
-- nginx перед MinIO вырезает `Cookie` и `Authorization`, пропускает только `GET/HEAD` и включает `proxy_intercept_errors on`: XML-ошибки MinIO (имя бакета, request-id) не доходят до клиента.
+- nginx перед Garage вырезает `Cookie` и `Authorization`, пропускает только `GET/HEAD` и включает `proxy_intercept_errors on`: XML-ошибки хранилища (имя бакета, request-id) не доходят до клиента.
 
 ### 4.4 Аутентификация
 
@@ -166,12 +166,12 @@ sequenceDiagram
 
 ## 6. Конфигурация и секреты
 
-Только переменные окружения, читаются в `app/core/config.py`. `deploy.sh` генерирует `.env` (права 600) с `openssl rand`: пароль Postgres, root-ключи MinIO, ключи пользователя приложения MinIO, секрет HMAC для ключей просмотров, пароль первого admin. Пароль admin хранится в `.env` (его можно посмотреть там же) и печатается в консоль при первом деплое. В репозитории лежит только `.env.example` без значений.
+Только переменные окружения, читаются в `app/core/config.py`. `deploy.sh` генерирует `.env` (права 600) с `openssl rand`: пароли ролей Postgres, `rpc_secret` Garage, S3-ключи `api` и `worker`, секрет HMAC для ключей просмотров, пароль первого admin. Пароль admin хранится в `.env` (его можно посмотреть там же) и печатается в консоль при первом деплое. В репозитории лежит только `.env.example` без значений.
 
 ## 7. Наблюдаемость и эксплуатация (минимум)
 
 - Логи в stdout в JSON (`docker compose logs`). В логах нет токенов, паролей, cookie и presigned-подписей.
-- `GET /healthz` (жив ли процесс) и `GET /readyz` (доступны ли БД и MinIO) — для healthcheck в compose.
+- `GET /healthz` (жив ли процесс) и `GET /readyz` (доступны ли БД и Garage) — для healthcheck в compose.
 - Бэкап: `pg_dump` + `mc mirror` бакета `media` (описывается на этапе 8).
 
 ## Журнал решений (ADR)
@@ -184,8 +184,9 @@ sequenceDiagram
 | [0004](adr/0004-hls-360-720.md) | Раздача HLS 360p + 720p, hls.js | принято |
 | [0005](adr/0005-self-signed-tls.md) | Всегда TLS (self-signed), без HSTS | принято |
 | [0006](adr/0006-server-side-sessions.md) | Серверные сессии в cookie вместо JWT, CSRF через Origin + заголовок | принято |
-| [0007](adr/0007-direct-upload-presigned-post.md) | Загрузка напрямую в MinIO по presigned POST | принято |
+| [0007](adr/0007-direct-upload-presigned-post.md) | Загрузка напрямую в Garage по presigned POST | принято |
 | [0008](adr/0008-media-delivery-auth-request.md) | Раздача медиа: nginx `auth_request` + presigned GET | принято |
-| [0009](adr/0009-object-storage-minio.md) | MinIO как S3-хранилище, приватные бакеты, отдельный пользователь | принято |
+| [0009](adr/0009-object-storage-minio.md) | MinIO как S3-хранилище | заменён 0012 |
 | [0010](adr/0010-search-pg-trgm.md) | Поиск по названию через `pg_trgm` | принято |
 | [0011](adr/0011-centralized-policies-404.md) | Права централизованно в `policies.py`, невидимое → 404 | принято |
+| [0012](adr/0012-object-storage-garage.md) | Garage как S3-хранилище (вместо MinIO), приватные бакеты, отдельные ключи api и worker | принято |
