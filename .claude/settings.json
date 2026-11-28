@@ -56,7 +56,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python .claude/hooks/format_changed_file.py",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/format_changed_file.py\"",
             "timeout": 30
           }
         ]
@@ -68,7 +68,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python .claude/hooks/guard_secrets.py",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_secrets.py\"",
             "timeout": 10
           }
         ]

@@ -19,7 +19,10 @@ description: Rules for changing the PostgreSQL schema of PogChampTube with Alemb
    - Invariants live in the DB too: `UNIQUE`, `CHECK` (e.g. `subscriber_id <> channel_id`,
      `value IN (-1, 1)`), partial unique indexes (one open report per user per video).
    - Index every FK used in lookups and every (filter, sort) pair a list endpoint uses.
-5. `downgrade()` must really revert the change.
-6. Never edit a migration that is already merged into `main` — add a new one.
-7. Verify: `alembic upgrade head` → `alembic downgrade -1` → `alembic upgrade head` on a clean DB,
+5. Grants live in the same migration as the table (roles: `pct_owner` runs migrations,
+   `pct_api` gets full DML, `pct_worker` only what `docs/database.md` → "Роли и права" lists —
+   column-level `UPDATE` where possible). A new table without grants is a bug.
+6. `downgrade()` must really revert the change.
+7. Never edit a migration that is already merged into `main` — add a new one.
+8. Verify: `alembic upgrade head` → `alembic downgrade -1` → `alembic upgrade head` on a clean DB,
    then run the tests. Update `docs/database.md` (ERD) in the same commit.
