@@ -35,3 +35,6 @@ Thumbs.db
 # --- runtime data ---
 data/
 *.log
+
+# --- playwright MCP artifacts (screenshots, snapshots) ---
+.playwright-mcp/

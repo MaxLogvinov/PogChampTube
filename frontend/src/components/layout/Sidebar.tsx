@@ -1,0 +1,73 @@
+import type { ComponentType, SVGProps } from "react";
+import { NavLink } from "react-router";
+
+import { useMe } from "../../hooks/useAuth";
+import { HistoryIcon, HomeIcon, MyVideosIcon, PlaylistIcon, SubscriptionsIcon } from "../ui/icons";
+import styles from "./Sidebar.module.css";
+
+interface Item {
+  to: string;
+  label: string;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  auth?: boolean;
+}
+
+const MAIN: Item[] = [
+  { to: "/", label: "Главная", icon: HomeIcon },
+  { to: "/feed/subscriptions", label: "Подписки", icon: SubscriptionsIcon, auth: true },
+];
+
+const YOU: Item[] = [
+  { to: "/studio", label: "Мои видео", icon: MyVideosIcon, auth: true },
+  { to: "/feed/playlists", label: "Плейлисты", icon: PlaylistIcon, auth: true },
+  { to: "/feed/history", label: "История", icon: HistoryIcon, auth: true },
+];
+
+interface Props {
+  mode: "full" | "mini" | "hidden";
+  onNavigate?: () => void;
+}
+
+export function Sidebar({ mode, onNavigate }: Props) {
+  const { data: me } = useMe();
+  if (mode === "hidden") return null;
+
+  const link = (item: Item) => (
+    <NavLink
+      key={item.to}
+      to={item.to}
+      end
+      onClick={onNavigate}
+      className={({ isActive }) => `${styles.item} ${isActive ? styles.active : ""}`}
+    >
+      <item.icon />
+      <span className={styles.label}>{item.label}</span>
+    </NavLink>
+  );
+
+  if (mode === "mini") {
+    return (
+      <nav className={styles.mini} aria-label="Основная навигация">
+        {MAIN.filter((i) => !i.auth || me).map(link)}
+        {me && link(YOU[0]!)}
+      </nav>
+    );
+  }
+
+  return (
+    <nav className={styles.full} aria-label="Основная навигация">
+      <div className={styles.section}>{MAIN.filter((i) => !i.auth || me).map(link)}</div>
+      {me ? (
+        <div className={styles.section}>
+          <div className={styles.heading}>Вы</div>
+          {YOU.map(link)}
+        </div>
+      ) : (
+        <div className={`${styles.section} ${styles.hint}`}>
+          Войдите, чтобы ставить отметки «Нравится», писать комментарии и подписываться.
+        </div>
+      )}
+      <footer className={styles.footer}>© 2026 PogChampTube — тестовый проект</footer>
+    </nav>
+  );
+}

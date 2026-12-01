@@ -1,0 +1,259 @@
+.header {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--header-h);
+  padding: 0 16px;
+  background: var(--bg);
+}
+
+.start,
+.end {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.end {
+  gap: 8px;
+}
+
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.iconButton:hover {
+  background: var(--hover);
+}
+
+.iconButton:active {
+  background: var(--active);
+}
+
+/* Search: pill input + button, centred, max 640px — like YouTube. */
+.search {
+  display: flex;
+  flex: 0 1 640px;
+  min-width: 0;
+  margin: 0 40px;
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--input-border);
+  border-right: 0;
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+  background: transparent;
+  font-size: 16px;
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.searchInput::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+
+.searchButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 40px;
+  border: 1px solid var(--input-border);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background: var(--search-btn);
+}
+
+.searchButton:hover {
+  background: var(--chip);
+}
+
+.createButton,
+.signIn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px 0 10px;
+  border-radius: var(--radius-pill);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.createButton {
+  background: var(--chip);
+}
+
+.createButton:hover {
+  background: var(--active);
+}
+
+.signIn {
+  border: 1px solid var(--border);
+  color: var(--link);
+}
+
+.signIn:hover {
+  background: var(--link-bg-hover);
+  border-color: transparent;
+}
+
+.avatarButton {
+  display: inline-flex;
+  padding: 0;
+  margin: 0 8px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.popupAnchor {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  z-index: 30;
+  width: 300px;
+  padding: 8px 0;
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+}
+
+.menuTitle {
+  padding: 8px 16px 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.menuItem:hover {
+  background: var(--hover);
+}
+
+.menuCheck {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+}
+
+.menuDivider {
+  margin: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.account {
+  display: flex;
+  gap: 16px;
+  padding: 8px 16px;
+}
+
+.accountTitle {
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.accountHandle {
+  color: var(--text-secondary);
+}
+
+.accountLink {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--link);
+}
+
+.searchOpen {
+  display: none;
+}
+
+@media (max-width: 656px) {
+  /* Collapsed: only the icon; the input and submit button appear when expanded. */
+  .search {
+    flex: none;
+    justify-content: flex-end;
+    margin: 0 4px 0 auto;
+  }
+
+  .searchOpen {
+    display: inline-flex;
+  }
+
+  .search:not(.searchExpanded) .searchInput,
+  .search:not(.searchExpanded) .searchButton {
+    display: none;
+  }
+
+  .searchExpanded {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 0 12px;
+    background: var(--bg);
+  }
+
+  .searchExpanded .searchInput {
+    flex: 1;
+  }
+
+  .searchButton {
+    width: 48px;
+  }
+
+  .createButton span,
+  .signIn span {
+    display: none;
+  }
+
+  .createButton,
+  .signIn {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 420px) {
+  /* Too narrow for everything: uploads stay reachable from "Мои видео". */
+  .createButton {
+    display: none;
+  }
+
+  .header {
+    padding: 0 8px;
+  }
+}

@@ -1,7 +1,16 @@
 # syntax=docker/dockerfile:1.7
 # nginx: TLS, SPA static, reverse proxy, media auth_request (ADR-0008). Runs as non-root.
+# Build context: repository root (see /.dockerignore).
 
-# Swagger UI assets are self-hosted: strict CSP, no CDN (architecture.md §5).
+# --- SPA build (React + Vite) ---
+FROM node:24.22.2-alpine AS frontend
+WORKDIR /src
+COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# --- Swagger UI assets, self-hosted: strict CSP, no CDN (architecture.md §5) ---
 FROM node:24.22.2-alpine AS swagger
 WORKDIR /tmp/swagger
 ARG SWAGGER_SHA512=XPBzLiPyIvwg2KYyNZIxOVS77pD0SNMbiSIwvpPXbU5bC/F4zvXxGraK3Hpyxug1b89fH5T29gSsW6rBxMmPyg==
@@ -13,12 +22,11 @@ RUN npm pack --silent swagger-ui-dist@5.35.1 \
 
 FROM nginx:1.30.8-alpine
 RUN rm -f /etc/nginx/conf.d/default.conf
-COPY nginx.conf /etc/nginx/nginx.conf
-COPY snippets/ /etc/nginx/snippets/
-# Placeholder SPA until the frontend build replaces it (stage 3).
-COPY static/ /usr/share/nginx/html/
+COPY infra/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY infra/nginx/snippets/ /etc/nginx/snippets/
+COPY --from=frontend /src/dist/ /usr/share/nginx/html/
 COPY --from=swagger /out/ /usr/share/nginx/docs/
-COPY swagger/ /usr/share/nginx/docs/
+COPY infra/nginx/swagger/ /usr/share/nginx/docs/
 ENV NGINX_ENTRYPOINT_QUIET_LOGS=1
 USER nginx
 EXPOSE 8080 8443

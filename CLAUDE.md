@@ -72,6 +72,7 @@ docker compose up -d --build --wait nginx api worker   # пересобрать 
 docker compose --profile test run --rm --build tests   # тесты бэкенда (реальные Postgres и Garage)
 docker compose --profile test run --rm --no-deps tests sh -c "ruff check . && ruff format --check . && mypy app scripts tests"
 infra/scripts/smoke.sh https://127.0.0.1      # smoke инфраструктуры через nginx
-cd frontend && npm run lint && npm run typecheck && npm test
+# фронт: node_modules ставятся в Linux-контейнере (npm 11), проверки там же
+docker run --rm -v "$PWD/frontend:/app" -w /app node:24.22.2-alpine sh -c "npm ci && npm run lint && npm run typecheck && npm test"
 ```
 Шаблон `.env` — `.env.example` (без значений). Сам `.env` и его копии (`.env.bak`, `.env.local`, …) агенту читать запрещено.

@@ -1,0 +1,36 @@
+.app {
+  min-height: 100%;
+}
+
+.main {
+  padding-top: var(--header-h);
+  min-height: 100%;
+}
+
+.full {
+  margin-left: var(--sidebar-w);
+}
+
+.mini {
+  margin-left: var(--sidebar-mini-w);
+}
+
+.hidden {
+  margin-left: 0;
+}
+
+.scrim {
+  position: fixed;
+  inset: var(--header-h) 0 0 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+/* Overlay drawer below the header (the header keeps the burger to close it). */
+.drawer {
+  position: fixed;
+  inset: var(--header-h) auto 0 0;
+  z-index: 50;
+  width: var(--sidebar-w);
+  background: var(--bg);
+}

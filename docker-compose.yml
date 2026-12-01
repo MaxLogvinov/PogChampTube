@@ -25,7 +25,9 @@ x-oneshot: &oneshot
 services:
   nginx:
     <<: *hardening
-    build: ./infra/nginx
+    build:
+      context: .
+      dockerfile: infra/nginx/Dockerfile
     mem_limit: 256m
     ports:
       - "80:8080"

@@ -1,0 +1,83 @@
+.full,
+.mini {
+  position: fixed;
+  top: var(--header-h);
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.full {
+  width: var(--sidebar-w);
+  padding: 0 12px;
+  scrollbar-width: thin;
+}
+
+.section {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.heading {
+  padding: 6px 12px 4px;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+
+.item:hover {
+  background: var(--hover);
+}
+
+.active {
+  background: var(--chip);
+  font-weight: 500;
+}
+
+.active:hover {
+  background: var(--active);
+}
+
+.hint {
+  padding: 16px 12px;
+  color: var(--text-secondary);
+}
+
+.footer {
+  padding: 16px 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* Collapsed: icon above a small caption, 72px wide. */
+.mini {
+  width: var(--sidebar-mini-w);
+  padding: 4px;
+}
+
+.mini .item {
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  height: 74px;
+  padding: 16px 0 14px;
+}
+
+.mini .label {
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.mini .active {
+  background: transparent;
+}
