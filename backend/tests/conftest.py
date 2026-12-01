@@ -10,6 +10,13 @@ from app.core.db import get_engine
 from app.main import create_app
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    # The suite deletes rows freely: refuse to run against anything but a *_test database.
+    database = get_settings().database_url.get_secret_value().rsplit("/", 1)[-1].split("?")[0]
+    if not database.endswith("_test"):
+        raise pytest.UsageError(f"refusing to run tests against database {database!r}")
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"

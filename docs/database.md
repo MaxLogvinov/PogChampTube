@@ -318,7 +318,7 @@ id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `video
 | `pct_api` | api, seed | `SELECT, INSERT, UPDATE, DELETE` на все таблицы. Без DDL |
 | `pct_worker` | worker | `SELECT, UPDATE` на `jobs`, `DELETE` на `jobs`; `SELECT` + `UPDATE (status, failure_reason, hls_prefix, thumbnail_key, raw_key, duration_s, width, height, published_at, updated_at)` на `videos`; `SELECT, UPDATE (status)` на `image_uploads`; `SELECT` + `UPDATE (avatar_key, banner_key)` на `channels`; `DELETE` на `sessions` и `video_views` (уборка). Ничего больше: не видит `users.password_hash`, не создаёт сессии, не меняет роли |
 
-Роли создаёт init-скрипт Postgres при первом старте (пароли из `.env`). `GRANT` для каждой таблицы пишется **в той же миграции**, что её создаёт (скилл `db-migration`). Тест проверяет, что worker получает permission denied на `INSERT INTO sessions` и `UPDATE users`.
+Роли создаёт init-скрипт Postgres при первом старте (пароли из `.env`). Там же создаётся база `pogchamptube_test` с теми же владельцем и правами: тесты (`docker compose --profile test run --rm tests`) мигрируют и чистят только её, а `conftest.py` отказывается работать с базой без суффикса `_test`. `GRANT` для каждой таблицы пишется **в той же миграции**, что её создаёт (скилл `db-migration`). Тест проверяет, что worker получает permission denied на `INSERT INTO sessions` и `UPDATE users`.
 
 ## Уборка
 Таймер в цикле worker (раз в сутки и при старте), без отдельного типа задачи. Он удаляет просроченные сессии, задачи `done` старше 7 дней и `video_views` старше 30 дней, а исчерпавшие попытки зависшие задачи переводит в `failed`.
