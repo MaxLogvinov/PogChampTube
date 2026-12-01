@@ -74,4 +74,4 @@ docker compose --profile test run --rm --no-deps tests sh -c "ruff check . && ru
 infra/scripts/smoke.sh https://127.0.0.1      # smoke инфраструктуры через nginx
 cd frontend && npm run lint && npm run typecheck && npm test
 ```
-Шаблон `.env` лежит в `env.example` (имя без точки: `.env.*` закрыт правилом чтения в `.claude/settings.json`).
+Шаблон `.env` — `.env.example` (без значений). Сам `.env` и его копии (`.env.bak`, `.env.local`, …) агенту читать запрещено.

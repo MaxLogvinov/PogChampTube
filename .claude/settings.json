@@ -30,7 +30,11 @@
     ],
     "deny": [
       "Read(./.env)",
-      "Read(./.env.*)",
+      "Read(./.env.bak)",
+      "Read(./.env.local)",
+      "Read(./.env.*.local)",
+      "Read(./.env.old*)",
+      "Read(./.env.prod*)",
       "Read(./**/.env)",
       "Read(./infra/nginx/certs/**)",
       "Bash(git push --force:*)",
