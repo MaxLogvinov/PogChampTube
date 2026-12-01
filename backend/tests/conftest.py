@@ -1,8 +1,12 @@
 from collections.abc import AsyncIterator
+from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import text
 
+from app.core.config import get_settings
+from app.core.db import get_engine
 from app.main import create_app
 
 
@@ -11,8 +15,62 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+async def _clean_db_and_pool(anyio_backend: str) -> AsyncIterator[None]:
+    yield
+    # Every test runs in its own event loop: drop pooled connections bound to the old loop.
+    engine = get_engine()
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM users"))  # cascades to channels and sessions
+    await engine.dispose()
+
+
+def same_origin_headers() -> dict[str, str]:
+    """What the SPA sends: same origin + the CSRF header (ADR-0006)."""
+    return {"Origin": get_settings().public_origin, "X-Requested-With": "XMLHttpRequest"}
+
+
 @pytest.fixture
 async def client() -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=create_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="https://testserver", headers=same_origin_headers()
+    ) as c:
         yield c
+
+
+@pytest.fixture
+async def make_client() -> AsyncIterator[Any]:
+    """Factory for extra independent clients (separate cookie jars)."""
+    clients: list[httpx.AsyncClient] = []
+
+    def _make(**kwargs: Any) -> httpx.AsyncClient:
+        c = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(), **kwargs),
+            base_url="https://testserver",
+            headers=same_origin_headers(),
+        )
+        clients.append(c)
+        return c
+
+    yield _make
+    for c in clients:
+        await c.aclose()
+
+
+async def register(
+    client: httpx.AsyncClient,
+    email: str = "alice@example.com",
+    password: str = "correct horse battery",
+    handle: str = "alice",
+    channel_title: str = "Alice",
+) -> httpx.Response:
+    return await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "handle": handle,
+            "channel_title": channel_title,
+        },
+    )
