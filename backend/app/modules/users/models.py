@@ -4,7 +4,17 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Integer, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    Text,
+    false,
+    text,
+)
 from sqlalchemy.dialects.postgresql import CITEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -27,10 +37,17 @@ class User(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(CITEXT, unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[UserRole] = mapped_column(
-        Enum(UserRole, name="user_role"), nullable=False, default=UserRole.user
+        Enum(UserRole, name="user_role"),
+        nullable=False,
+        default=UserRole.user,
+        server_default=UserRole.user.value,
     )
-    is_banned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_banned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    failed_login_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     login_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     channel: Mapped["Channel"] = relationship(back_populates="user", lazy="joined")
@@ -50,9 +67,11 @@ class Channel(CreatedAtMixin, Base):
     )
     handle: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     avatar_key: Mapped[str | None] = mapped_column(Text)
     banner_key: Mapped[str | None] = mapped_column(Text)
-    subscribers_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    subscribers_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
 
     user: Mapped[User] = relationship(back_populates="channel")

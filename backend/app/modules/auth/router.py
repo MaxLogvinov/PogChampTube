@@ -32,8 +32,12 @@ def _client(request: Request) -> service.ClientInfo:
     "/register",
     status_code=status.HTTP_201_CREATED,
     summary="Create an account and its channel, then sign in",
+    description="Creates the user, their channel (`@handle`) and a session in one transaction; "
+    "sets the `pct_session` cookie. A taken email gives a generic `registration_failed` "
+    "(no account enumeration); a taken handle gives `handle_taken`. "
+    "Rate limited by nginx per IP (429).",
     response_model=MeOut,
-    responses=responses(403, 409, 422),
+    responses=responses(403, 409, 422, 429),
 )
 async def register(data: RegisterIn, request: Request, response: Response, db: Db) -> MeOut:
     user, token = await service.register(db, data, _client(request))
@@ -45,9 +49,11 @@ async def register(data: RegisterIn, request: Request, response: Response, db: D
     "/login",
     summary="Sign in with email and password",
     description="Sets the `pct_session` cookie (HttpOnly, Secure, SameSite=Lax). "
-    "After 10 consecutive failures the account is locked for 15 minutes.",
+    "After 10 consecutive failures the account is locked for 15 minutes. Unknown email, "
+    "wrong password and a locked account all return the same 401 `invalid_credentials`. "
+    "Rate limited by nginx per IP (429).",
     response_model=MeOut,
-    responses=responses(401, 403, 422),
+    responses=responses(401, 403, 422, 429),
 )
 async def login(data: LoginIn, request: Request, response: Response, db: Db) -> MeOut:
     user, token = await service.login(db, data.email, data.password, _client(request))
@@ -59,6 +65,7 @@ async def login(data: LoginIn, request: Request, response: Response, db: Db) -> 
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Sign out: delete the current session",
+    description="Idempotent: always clears the cookie, deletes the session if there is one.",
     responses=responses(403),
 )
 async def logout(
@@ -74,6 +81,7 @@ async def logout(
 @router.get(
     "/me",
     summary="The signed-in user",
+    description="The only endpoint that returns the user's email. 401 for anonymous visitors.",
     response_model=MeOut,
     responses=responses(401),
 )

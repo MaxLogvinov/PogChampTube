@@ -2,11 +2,13 @@
 
 import hashlib
 import secrets
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
+import anyio.to_thread
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, Request, Response
@@ -26,18 +28,32 @@ LAST_SEEN_RESOLUTION = timedelta(minutes=5)  # don't write to the DB on every HL
 _hasher = PasswordHasher()
 # Verified when the email is unknown, so both paths cost one Argon2 run (AUTH-05).
 _DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(32))
+# Argon2 is CPU+memory heavy: run it in worker threads (never on the event loop, which also
+# serves media auth for every HLS segment) and cap concurrency so N x 64 MiB stays bounded.
+_HASH_SLOTS = threading.BoundedSemaphore(4)
 
 
-def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+def _hash_sync(password: str) -> str:
+    with _HASH_SLOTS:
+        return _hasher.hash(password)
 
 
-def verify_password(password_hash: str | None, password: str) -> bool:
+def _verify_sync(password_hash: str | None, password: str) -> bool:
+    with _HASH_SLOTS:
+        try:
+            verified = _hasher.verify(password_hash or _DUMMY_HASH, password)
+        except (VerificationError, InvalidHashError):
+            return False
+    return verified and password_hash is not None
+
+
+async def hash_password(password: str) -> str:
+    return await anyio.to_thread.run_sync(_hash_sync, password)
+
+
+async def verify_password(password_hash: str | None, password: str) -> bool:
     """Constant-work check: always runs Argon2, even when there is no user."""
-    try:
-        return _hasher.verify(password_hash or _DUMMY_HASH, password) and password_hash is not None
-    except (VerificationError, InvalidHashError):
-        return False
+    return await anyio.to_thread.run_sync(_verify_sync, password_hash, password)
 
 
 def password_needs_rehash(password_hash: str) -> bool:
@@ -80,7 +96,7 @@ async def load_session(token: str | None) -> CurrentSession | None:
     if not token or len(token) > 128:
         return None
     now = datetime.now(UTC)
-    async with get_sessionmaker()() as db:
+    async with get_sessionmaker()() as db, db.begin():
         row = (
             await db.execute(
                 select(Session, User)
@@ -102,8 +118,8 @@ async def load_session(token: str | None) -> CurrentSession | None:
             await db.execute(
                 update(Session).where(Session.id == session.id).values(last_seen_at=now)
             )
-        await db.commit()
-        return CurrentSession(user=user, session_id=session.id)
+    # Detached but fully loaded (channel is eager-joined): use its columns, don't lazy-load.
+    return CurrentSession(user=user, session_id=session.id)
 
 
 async def optional_session(request: Request) -> CurrentSession | None:

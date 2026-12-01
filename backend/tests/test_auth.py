@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -133,9 +134,9 @@ async def test_unknown_email_still_runs_argon2(
     calls: list[str | None] = []
     real = security.verify_password
 
-    def spy(password_hash: str | None, password: str) -> bool:
+    async def spy(password_hash: str | None, password: str) -> bool:
         calls.append(password_hash)
-        return real(password_hash, password)
+        return await real(password_hash, password)
 
     monkeypatch.setattr(auth_service, "verify_password", spy)
     await login(client, "nobody@example.com", "whatever123")
@@ -215,11 +216,11 @@ async def test_parallel_guesses_cannot_exceed_lockout_threshold(
     real_checks = 0
     real = security.verify_password
 
-    def spy(password_hash: str | None, password: str) -> bool:
+    async def spy(password_hash: str | None, password: str) -> bool:
         nonlocal real_checks
         if password_hash is not None:
             real_checks += 1
-        return real(password_hash, password)
+        return await real(password_hash, password)
 
     monkeypatch.setattr(auth_service, "verify_password", spy)
     anon = make_client()
@@ -283,3 +284,28 @@ async def test_me_requires_a_session(client: httpx.AsyncClient) -> None:
     r = await client.get("/api/v1/auth/me")
     assert r.status_code == 401
     assert r.json()["error"]["code"] == "not_authenticated"
+
+
+async def test_password_hashing_does_not_block_the_event_loop(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Argon2 runs in a worker thread: a slow login must not stall other requests
+    # (e.g. /internal/media-auth for every HLS segment).
+    real = security._verify_sync
+
+    def slow_verify(password_hash: str | None, password: str) -> bool:
+        time.sleep(0.5)
+        return real(password_hash, password)
+
+    monkeypatch.setattr(security, "_verify_sync", slow_verify)
+    finished: dict[str, float] = {}
+
+    async def timed(name: str, coro: Any) -> None:
+        await coro
+        finished[name] = time.monotonic()
+
+    await asyncio.gather(
+        timed("login", login(client, "nobody@example.com", "whatever123")),
+        timed("healthz_req", client.get("/healthz")),
+    )
+    assert finished["healthz_req"] < finished["login"] - 0.3

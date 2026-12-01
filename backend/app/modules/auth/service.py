@@ -80,13 +80,15 @@ async def _create_session(db: AsyncSession, user_id: uuid.UUID, client: ClientIn
     return token
 
 
-def _violated_constraint(exc: IntegrityError) -> str:
+def _violated_constraint(exc: IntegrityError) -> str | None:
+    # Only the structured constraint name: the message text contains user input (the email).
     cause = getattr(exc.orig, "__cause__", None)
-    return str(getattr(cause, "constraint_name", "") or exc.orig)
+    name = getattr(cause, "constraint_name", None)
+    return str(name) if name else None
 
 
 async def register(db: AsyncSession, data: RegisterIn, client: ClientInfo) -> tuple[User, str]:
-    password_hash = hash_password(data.password)  # before the transaction: Argon2 is slow
+    password_hash = await hash_password(data.password)  # before the transaction: Argon2 is slow
     async with db.begin():
         if await db.scalar(select(Channel.id).where(Channel.handle == data.handle)):
             raise HandleTaken()
@@ -96,9 +98,12 @@ async def register(db: AsyncSession, data: RegisterIn, client: ClientInfo) -> tu
         try:
             await db.flush()
         except IntegrityError as exc:
-            if "handle" in _violated_constraint(exc):
+            constraint = _violated_constraint(exc)
+            if constraint == "uq_channels_handle":
                 raise HandleTaken() from None
-            raise RegistrationFailed() from None
+            if constraint == "uq_users_email":
+                raise RegistrationFailed() from None
+            raise  # anything else is a bug: let it surface as a 500
         token = await _create_session(db, user.id, client)
     return user, token
 
@@ -131,15 +136,15 @@ async def login(
         ).first()
 
     # 2. Always one Argon2 run: unknown, locked and wrong-password look the same (AUTH-05).
-    if not verify_password(row.password_hash if row else None, password) or row is None:
+    if not await verify_password(row.password_hash if row else None, password) or row is None:
         raise InvalidCredentials()
     if row.is_banned:
         raise AccountBanned()  # only revealed to someone who knows the password (AUTH-14)
 
+    values: dict[str, object] = {"failed_login_count": 0, "login_locked_until": None}
+    if password_needs_rehash(row.password_hash):  # outside the transaction: Argon2 is slow
+        values["password_hash"] = await hash_password(password)
     async with db.begin():
-        values: dict[str, object] = {"failed_login_count": 0, "login_locked_until": None}
-        if password_needs_rehash(row.password_hash):
-            values["password_hash"] = hash_password(password)
         await db.execute(
             update(User)
             .where(User.id == row.id)
@@ -151,6 +156,6 @@ async def login(
     return user, token
 
 
-async def logout(db: AsyncSession, session_id: object) -> None:
+async def logout(db: AsyncSession, session_id: uuid.UUID) -> None:
     async with db.begin():
         await db.execute(delete(Session).where(Session.id == session_id))

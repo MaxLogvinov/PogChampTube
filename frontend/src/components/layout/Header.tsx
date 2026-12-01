@@ -214,13 +214,6 @@ function AccountMenu() {
             <div>
               <div className={styles.accountTitle}>{me.channel.title}</div>
               <div className={styles.accountHandle}>@{me.channel.handle}</div>
-              <Link
-                to={`/@${me.channel.handle}`}
-                className={styles.accountLink}
-                onClick={() => setOpen(false)}
-              >
-                Перейти на канал
-              </Link>
             </div>
           </div>
           <hr className={styles.menuDivider} />
@@ -234,7 +227,7 @@ function AccountMenu() {
             disabled={logout.isPending}
             onClick={() =>
               logout.mutate(undefined, {
-                onSettled: () => {
+                onSuccess: () => {
                   setOpen(false);
                   navigate("/");
                 },
@@ -246,6 +239,11 @@ function AccountMenu() {
             </span>
             Выйти
           </button>
+          {logout.isError && (
+            <div className={styles.menuError} role="alert">
+              Не удалось выйти. Попробуйте ещё раз.
+            </div>
+          )}
         </div>
       )}
     </div>

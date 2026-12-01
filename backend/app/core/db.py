@@ -53,11 +53,15 @@ def get_engine() -> AsyncEngine:
 
 @lru_cache
 def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(get_engine(), expire_on_commit=False)
+    # autobegin=False: every query must run inside an explicit `async with db.begin()`.
+    # A stray read outside a transaction fails loudly instead of silently opening one that
+    # would then break the service's own `db.begin()`.
+    return async_sessionmaker(get_engine(), expire_on_commit=False, autobegin=False)
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
-    """One session per request. Services own the transaction (`async with db.begin()`)."""
+    """One session per request. Services own the transaction: `async with db.begin(): ...`.
+    Load, check permissions (policies) and change objects inside the same transaction."""
     async with get_sessionmaker()() as session:
         yield session
 

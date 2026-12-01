@@ -257,3 +257,9 @@
     padding: 0 8px;
   }
 }
+
+.menuError {
+  padding: 4px 16px 8px 56px;
+  color: var(--danger);
+  font-size: 12px;
+}

@@ -157,7 +157,7 @@ erDiagram
 | role | `user_role` (`user`, `moderator`, `admin`) | NOT NULL DEFAULT `user` |
 | is_banned | boolean | NOT NULL DEFAULT false |
 | failed_login_count | integer | NOT NULL DEFAULT 0 — неудачные входы **подряд**, успешный вход сбрасывает в 0 |
-| login_locked_until | timestamptz | NULL — при 10-й неудаче подряд ставится `now() + 15 min`, счётчик сбрасывается |
+| login_locked_until | timestamptz | NULL — при 10-й неудаче подряд ставится `now() + 15 min`. Первая попытка после истечения блокировки начинает счёт заново с 1 |
 | created_at, updated_at | timestamptz | NOT NULL |
 
 Публичного имени у `users` нет: публичная идентичность пользователя — его канал (`@handle`, `title`). Это убирает дублирование `username`/`handle`, которое было в плане (отклонение от плана, вынесено на ревью этапа 1).

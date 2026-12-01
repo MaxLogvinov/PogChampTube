@@ -75,4 +75,4 @@ infra/scripts/smoke.sh https://127.0.0.1      # smoke инфраструктур
 # фронт: node_modules ставятся в Linux-контейнере (npm 11), проверки там же
 docker run --rm -v "$PWD/frontend:/app" -w /app node:24.22.2-alpine sh -c "npm ci && npm run lint && npm run typecheck && npm test"
 ```
-Шаблон `.env` — `.env.example` (без значений). Сам `.env` и его копии (`.env.bak`, `.env.local`, …) агенту читать запрещено.
+Тесты бэкенда работают только с базой `pogchamptube_test`, её создаёт init-скрипт Postgres на пустом томе. На стенде, развёрнутом до этапа 3, базу нужно создать один раз вручную (SQL — в `infra/postgres/init-roles.sh`). Шаблон `.env` — `.env.example` (без значений). Сам `.env` и его копии (`.env.bak`, `.env.local`, …) агенту читать запрещено.

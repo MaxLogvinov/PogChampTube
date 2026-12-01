@@ -27,9 +27,9 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("email", postgresql.CITEXT(), nullable=False),
         sa.Column("password_hash", sa.Text(), nullable=False),
-        sa.Column("role", user_role, nullable=False),
-        sa.Column("is_banned", sa.Boolean(), nullable=False),
-        sa.Column("failed_login_count", sa.Integer(), nullable=False),
+        sa.Column("role", user_role, server_default="user", nullable=False),
+        sa.Column("is_banned", sa.Boolean(), server_default=sa.false(), nullable=False),
+        sa.Column("failed_login_count", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("login_locked_until", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
@@ -47,10 +47,10 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("handle", sa.Text(), nullable=False),
         sa.Column("title", sa.Text(), nullable=False),
-        sa.Column("description", sa.Text(), nullable=False),
+        sa.Column("description", sa.Text(), server_default="", nullable=False),
         sa.Column("avatar_key", sa.Text(), nullable=True),
         sa.Column("banner_key", sa.Text(), nullable=True),
-        sa.Column("subscribers_count", sa.Integer(), nullable=False),
+        sa.Column("subscribers_count", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),

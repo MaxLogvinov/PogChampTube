@@ -14,6 +14,8 @@ describe("safeNext (open redirect protection)", () => {
     ["https://evil.example", "/"],
     ["javascript:alert(1)", "/"],
     ["/login", "/"],
+    ["/\t/evil.example", "/"],
+    ["/\n/evil.example", "/"],
   ])("%s -> %s", (raw, expected) => {
     expect(safeNext(raw)).toBe(expected);
   });

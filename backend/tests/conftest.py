@@ -22,14 +22,18 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+async def _wipe() -> None:
+    async with get_engine().begin() as conn:
+        await conn.execute(text("DELETE FROM users"))  # cascades to channels and sessions
+
+
 @pytest.fixture(autouse=True)
 async def _clean_db_and_pool(anyio_backend: str) -> AsyncIterator[None]:
+    await _wipe()  # also before: a killed previous run may have left rows behind
     yield
+    await _wipe()
     # Every test runs in its own event loop: drop pooled connections bound to the old loop.
-    engine = get_engine()
-    async with engine.begin() as conn:
-        await conn.execute(text("DELETE FROM users"))  # cascades to channels and sessions
-    await engine.dispose()
+    await get_engine().dispose()
 
 
 def same_origin_headers() -> dict[str, str]:
