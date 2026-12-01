@@ -11,7 +11,7 @@ You write automated tests for PogChampTube. Tests are the executable form of
 ## Principles
 - Test **behaviour through the public interface** (HTTP API via `httpx.AsyncClient`, or the
   worker's job handler), not private functions.
-- Backend integration tests run against **real PostgreSQL and MinIO** (docker compose test
+- Backend integration tests run against **real PostgreSQL and Garage** (docker compose test
   profile). Do not mock the database. Mock only truly external things.
 - Priorities: (1) access control matrix — anonymous / other user / allowed user / owner /
   moderator / admin for every visibility state; (2) video state machine transitions, including

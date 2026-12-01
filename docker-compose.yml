@@ -1,0 +1,232 @@
+# PogChampTube stack. Start with ./deploy.sh (or `docker compose up -d --build --wait`).
+# Only nginx publishes ports; everything else lives on the internal network (DEP-04).
+
+name: pogchamptube
+
+x-backend-build: &backend-build
+  context: ./backend
+
+x-hardening: &hardening
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  restart: unless-stopped
+
+x-oneshot: &oneshot
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  networks: [backend]
+
+services:
+  nginx:
+    <<: *hardening
+    build: ./infra/nginx
+    mem_limit: 256m
+    ports:
+      - "80:8080"
+      - "443:8443"
+    volumes:
+      - ./infra/nginx/certs:/etc/nginx/certs:ro
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    networks:
+      edge: {}
+      backend:
+        ipv4_address: 172.28.0.10
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+      garage:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    <<: *hardening
+    image: pogchamptube/backend-api:local
+    build:
+      <<: *backend-build
+      target: api
+    mem_limit: 512m
+    environment:
+      DATABASE_URL: postgresql+asyncpg://pct_api:${PG_API_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
+      S3_ACCESS_KEY_ID: ${S3_API_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_API_SECRET}
+      VIEW_KEY_SECRET: ${VIEW_KEY_SECRET}
+    tmpfs:
+      - /tmp
+    networks: [backend]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status != 200)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    <<: *hardening
+    image: pogchamptube/backend-worker:local
+    build:
+      <<: *backend-build
+      target: worker
+    environment:
+      DATABASE_URL: postgresql+asyncpg://pct_worker:${PG_WORKER_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
+      S3_ACCESS_KEY_ID: ${S3_WORKER_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_WORKER_SECRET}
+    tmpfs:
+      - /tmp
+    volumes:
+      # Transcoding scratch space on disk, not tmpfs: sources are up to 2 GB.
+      - worker-scratch:/work
+    networks: [backend]
+    cpus: 1.5
+    mem_limit: 2g
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  postgres:
+    image: postgres:16.16-alpine
+    security_opt:
+      - no-new-privileges:true
+    # The entrypoint needs these to fix data-dir ownership and drop to the postgres user.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      # Bootstrap superuser: used only by the image and init-roles.sh, never by the app.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PG_OWNER_PASSWORD: ${PG_OWNER_PASSWORD}
+      PG_API_PASSWORD: ${PG_API_PASSWORD}
+      PG_WORKER_PASSWORD: ${PG_WORKER_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  garage:
+    <<: *hardening
+    build: ./infra/storage
+    mem_limit: 512m
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+      GARAGE_METRICS_TOKEN: ${GARAGE_METRICS_TOKEN}
+    volumes:
+      - garage:/var/lib/garage
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "garage", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # --- one-shot jobs (exit 0 when done) ---
+  migrate:
+    <<: *oneshot
+    # Same image as api: compose builds it once and reuses it.
+    image: pogchamptube/backend-api:local
+    build:
+      <<: *backend-build
+      target: api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://pct_owner:${PG_OWNER_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  storage-init:
+    <<: *oneshot
+    # Same image as api: compose builds it once and reuses it.
+    image: pogchamptube/backend-api:local
+    build:
+      <<: *backend-build
+      target: api
+    command: ["python", "scripts/storage_init.py"]
+    environment:
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+      S3_API_KEY_ID: ${S3_API_KEY_ID}
+      S3_API_SECRET: ${S3_API_SECRET}
+      S3_WORKER_KEY_ID: ${S3_WORKER_KEY_ID}
+      S3_WORKER_SECRET: ${S3_WORKER_SECRET}
+    depends_on:
+      garage:
+        condition: service_healthy
+
+  # --- tests: docker compose --profile test run --rm tests ---
+  tests:
+    <<: *oneshot
+    profiles: [test]
+    read_only: false
+    image: pogchamptube/backend-test:local
+    build:
+      <<: *backend-build
+      target: test
+    environment:
+      DATABASE_URL: postgresql+asyncpg://pct_api:${PG_API_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      OWNER_DATABASE_URL: postgresql+asyncpg://pct_owner:${PG_OWNER_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      WORKER_DATABASE_URL: postgresql+asyncpg://pct_worker:${PG_WORKER_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
+      S3_ACCESS_KEY_ID: ${S3_API_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_API_SECRET}
+      S3_WORKER_KEY_ID: ${S3_WORKER_KEY_ID}
+      S3_WORKER_SECRET: ${S3_WORKER_SECRET}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+
+networks:
+  edge: {}
+  backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  pgdata:
+  garage:
+  worker-scratch:

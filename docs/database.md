@@ -7,7 +7,7 @@ PostgreSQL 16. Схема меняется только миграциями Ale
 - Время — `timestamptz`, `created_at DEFAULT now()`.
 - Перечисления — PostgreSQL `ENUM` (через `sqlalchemy.Enum(..., name=...)`). Значение добавляется миграцией.
 - Денормализованные счётчики — `integer NOT NULL DEFAULT 0 CHECK (x >= 0)`. Меняются только выражением `x = x ± 1` в той же транзакции, что и действие (инвариант 8).
-- Байты не хранятся в БД, только ключи объектов MinIO.
+- Байты не хранятся в БД, только ключи объектов Garage.
 - Имена ограничений задаются naming convention в `MetaData` (`pk_`, `fk_`, `uq_`, `ck_`, `ix_`), чтобы автогенерация Alembic была детерминированной.
 
 ## ERD
@@ -313,7 +313,8 @@ id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `video
 
 | Роль | Кто использует | Права |
 |---|---|---|
-| `pct_owner` | `migrate` (Alembic), владелец всех объектов | DDL. Только при миграциях |
+| `postgres` | только образ Postgres и `infra/postgres/init-roles.sh` при первом старте | суперпользователь для bootstrap. Приложение его не использует |
+| `pct_owner` | `migrate` (Alembic), владелец БД, схемы `public` и всех объектов | DDL. **Не** суперпользователь: `citext` и `pg_trgm` — trusted-расширения, владелец БД ставит их сам |
 | `pct_api` | api, seed | `SELECT, INSERT, UPDATE, DELETE` на все таблицы. Без DDL |
 | `pct_worker` | worker | `SELECT, UPDATE` на `jobs`, `DELETE` на `jobs`; `SELECT` + `UPDATE (status, failure_reason, hls_prefix, thumbnail_key, raw_key, duration_s, width, height, published_at, updated_at)` на `videos`; `SELECT, UPDATE (status)` на `image_uploads`; `SELECT` + `UPDATE (avatar_key, banner_key)` на `channels`; `DELETE` на `sessions` и `video_views` (уборка). Ничего больше: не видит `users.password_hash`, не создаёт сессии, не меняет роли |
 

@@ -13,7 +13,7 @@
 ## Стек (фиксирован, не менять без ADR)
 - Backend: Python 3.12, FastAPI, SQLAlchemy 2.0 async + asyncpg, Alembic, Pydantic v2, pydantic-settings, `uv`.
 - DB: PostgreSQL 16 (данные + очередь задач `jobs`, `SELECT … FOR UPDATE SKIP LOCKED`).
-- Storage: MinIO (S3 API через boto3). Бакеты `raw` и `media` — только приватные.
+- Storage: Garage (S3 API через boto3). Бакеты `raw` и `media` — только приватные.
 - Media: ffmpeg/ffprobe → HLS 360p + 720p.
 - Frontend: React 19 + Vite + TypeScript, React Router, TanStack Query, hls.js, CSS Modules. Без UI-китов.
 - Infra: Docker Compose, nginx (TLS self-signed, статика, `auth_request` для медиа), `deploy.sh`.
@@ -24,9 +24,9 @@ backend/app/core/        config, db, security, policies (права — ТОЛЬ
 backend/app/modules/<x>/ router.py → service.py → models.py, schemas.py
 backend/app/worker/      обработка видео (тот же код, отдельный процесс)
 backend/migrations/      Alembic
-backend/tests/           pytest (integration на реальных Postgres/MinIO)
+backend/tests/           pytest (integration на реальных Postgres/Garage)
 frontend/src/            pages/, components/, api/, hooks/
-infra/                   nginx, minio-init, скрипты
+infra/                   nginx, storage-init, скрипты
 docs/                    plan, adr, architecture, database, security
 ```
 
@@ -35,7 +35,7 @@ docs/                    plan, adr, architecture, database, security
 2. Чужое приватное, скрытое модерацией или необработанное видео → **404**, а не 403: не раскрываем факт существования.
 3. Роутер не содержит бизнес-логики и SQL: только разбор запроса → вызов service → ответ.
 4. Входные Pydantic-схемы содержат **только** поля, которые пользователь вправе менять (никаких `role`, `status`, `owner_id`, счётчиков) — защита от mass assignment.
-5. Байты видео и картинок не проходят через API. Загрузка — presigned POST прямо в MinIO, раздача — nginx → MinIO после `auth_request`.
+5. Байты видео и картинок не проходят через API. Загрузка — presigned POST прямо в Garage, раздача — nginx → Garage после `auth_request`.
 6. Ключи объектов в хранилище генерирует сервер (`uuid`), путь от пользователя не используется никогда.
 7. Задача обработки создаётся **в той же транзакции**, что и смена статуса видео.
 8. Счётчики (лайки, подписчики, комментарии) меняются атомарно SQL-выражением в той же транзакции, что и действие.
@@ -66,8 +66,12 @@ docs/                    plan, adr, architecture, database, security
 
 ## Команды (после этапа 2)
 ```
-docker compose up -d --build        # поднять стек локально
-docker compose run --rm api pytest  # тесты бэкенда
+./deploy.sh                                   # деплой на чистой Ubuntu (секреты, TLS, стек)
+./deploy.sh --skip-os-check --host 127.0.0.1  # то же локально (Windows/macOS с Docker)
+docker compose up -d --build --wait nginx api worker   # пересобрать и поднять уже настроенный стек
+docker compose --profile test run --rm --build tests   # тесты бэкенда (реальные Postgres и Garage)
+docker compose --profile test run --rm --no-deps tests sh -c "ruff check . && ruff format --check . && mypy app scripts tests"
+infra/scripts/smoke.sh https://127.0.0.1      # smoke инфраструктуры через nginx
 cd frontend && npm run lint && npm run typecheck && npm test
-./deploy.sh                         # деплой на чистой Ubuntu
 ```
+Шаблон `.env` — `.env.example` (без значений). Сам `.env` и его копии (`.env.bak`, `.env.local`, …) агенту читать запрещено.
