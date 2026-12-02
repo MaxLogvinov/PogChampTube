@@ -101,10 +101,24 @@ async def test_no_state_changing_get_endpoints(client: httpx.AsyncClient) -> Non
     # AC: SEC-10 — SameSite=Lax relies on GET being safe
     paths = (await client.get("/openapi.json")).json()["paths"]
     get_paths = {p for p, ops in paths.items() if "get" in ops}
+    # Every GET route was reviewed as read-only; a new one must be added here consciously.
     assert get_paths <= {
         "/healthz",
         "/readyz",
         "/api/v1/auth/me",
         "/api/v1/videos/{video_id}",
         "/api/v1/videos/{video_id}/access",
+        "/api/v1/videos/{video_id}/comments",
+        "/api/v1/videos/{video_id}/recommendations",
+        "/api/v1/comments/{comment_id}/replies",
+        "/api/v1/channels/{handle}",
+        "/api/v1/channels/{handle}/videos",
+        "/api/v1/channels/{handle}/playlists",
+        "/api/v1/me/subscriptions",
+        "/api/v1/me/playlists",
+        "/api/v1/me/videos",
+        "/api/v1/playlists/{playlist_id}",
+        "/api/v1/feed",
+        "/api/v1/search",
+        "/api/v1/images/{image_id}",
     }

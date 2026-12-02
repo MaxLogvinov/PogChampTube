@@ -6,19 +6,15 @@ as the worker container does.
 
 import asyncio
 import http.server
-import os
 import threading
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-import boto3
 import httpx
 import pytest
-from botocore.config import Config
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core import storage
 from app.core.config import get_settings
@@ -26,7 +22,7 @@ from app.worker import __main__ as worker
 from app.worker import ffmpeg, jobs
 from app.worker.handlers import transcode as transcode_handler
 from app.worker.models import JobStatus
-from tests.conftest import FIXTURES, make_video_file, signup, sql, upload_video
+from tests.conftest import FIXTURES, make_video_file, run_one, signup, sql, upload_video
 
 pytestmark = pytest.mark.anyio
 Make = Callable[..., httpx.AsyncClient]
@@ -34,38 +30,10 @@ Make = Callable[..., httpx.AsyncClient]
 SPAWN_APIS = ("subprocess", "os." + "system", "Popen", "os.spawn", "os.exec")
 
 
-@pytest.fixture
-def worker_storage(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    client = boto3.client(
-        "s3",
-        endpoint_url="http://garage:3900",
-        region_name="garage",
-        aws_access_key_id=os.environ["S3_WORKER_KEY_ID"],
-        aws_secret_access_key=os.environ["S3_WORKER_SECRET"],
-        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
-    )
-    monkeypatch.setattr(storage, "get_s3_client", lambda: client)
-    yield client
-
-
-@pytest.fixture
-async def worker_db() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(os.environ["WORKER_DATABASE_URL"])
-    yield async_sessionmaker(engine, expire_on_commit=False, autobegin=False)
-    await engine.dispose()
-
-
 def with_limits(monkeypatch: pytest.MonkeyPatch, **limits: Any) -> None:
     patched = get_settings().model_copy(update=limits)
     for module in ("app.worker.handlers.transcode", "app.worker.__main__"):
         monkeypatch.setattr(f"{module}.get_settings", lambda: patched)
-
-
-async def run_one(sessions: async_sessionmaker[AsyncSession]) -> jobs.ClaimedJob:
-    job = await worker.claim_next(sessions)
-    assert job is not None, "no job to run"
-    await worker.process(sessions, job)
-    return job
 
 
 async def video_row(vid: uuid.UUID) -> dict[str, Any]:

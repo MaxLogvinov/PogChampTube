@@ -1,17 +1,24 @@
 import asyncio
+import os
 import subprocess
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
+import boto3
 import httpx
 import pytest
+from botocore.config import Config
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core import storage
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.main import create_app
+from app.worker import __main__ as worker
+from app.worker import jobs
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -163,3 +170,34 @@ async def upload_video(client: httpx.AsyncClient, data: bytes, **create: Any) ->
     done = await client.post(f"/api/v1/videos/{vid}/complete")
     assert done.status_code == 202, done.text
     return vid
+
+
+# --- worker in-process, with the worker's own storage key and DB role ---
+
+
+@pytest.fixture
+def worker_storage(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    client = boto3.client(
+        "s3",
+        endpoint_url="http://garage:3900",
+        region_name="garage",
+        aws_access_key_id=os.environ["S3_WORKER_KEY_ID"],
+        aws_secret_access_key=os.environ["S3_WORKER_SECRET"],
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+    )
+    monkeypatch.setattr(storage, "get_s3_client", lambda: client)
+    yield client
+
+
+@pytest.fixture
+async def worker_db() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_async_engine(os.environ["WORKER_DATABASE_URL"])
+    yield async_sessionmaker(engine, expire_on_commit=False, autobegin=False)
+    await engine.dispose()
+
+
+async def run_one(sessions: async_sessionmaker[AsyncSession]) -> jobs.ClaimedJob:
+    job = await worker.claim_next(sessions)
+    assert job is not None, "no job to run"
+    await worker.process(sessions, job)
+    return job

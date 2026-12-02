@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
@@ -66,13 +66,17 @@ class VideoOut(BaseModel):
     height: int | None
     views_count: int
     likes_count: int
+    dislikes_count: int | None = None  # owner only: hidden from viewers like on YouTube (SOC-10)
     comments_count: int
     published_at: datetime | None
     created_at: datetime
     channel: ChannelBrief
+    channel_subscribers: int
     hls_url: str | None
     thumbnail_url: str | None
     can_edit: bool
+    viewer_reaction: Literal["like", "dislike"] | None = None
+    viewer_subscribed: bool = False
 
 
 class VideoCreatedOut(BaseModel):

@@ -3,14 +3,14 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Path, Response, status
+from fastapi import APIRouter, Body, Depends, Path, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.errors import responses
 from app.core.security import CurrentUser, OptionalUser
 from app.modules.users.models import HANDLE_PATTERN_ANY_CASE
-from app.modules.videos import service
+from app.modules.videos import service, views
 from app.modules.videos.schemas import (
     AccessEntryOut,
     NoBody,
@@ -79,6 +79,25 @@ async def complete_upload(
 )
 async def get_video(video_id: VideoId, user: OptionalUser, db: Db) -> VideoOut:
     return await service.get_video(db, user, video_id)
+
+
+@router.post(
+    "/{video_id}/view",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Count a view (call when playback starts)",
+    description="At most one counted view per viewer per day (signed-in user, or anonymous "
+    "viewer identified by an HMAC of IP and user agent). 404 for invisible videos.",
+    responses=responses(403, 404),
+)
+async def record_view(video_id: VideoId, request: Request, user: OptionalUser, db: Db) -> Response:
+    await views.record_view(
+        db,
+        user,
+        video_id,
+        request.client.host if request.client else None,
+        request.headers.get("user-agent"),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch(

@@ -15,9 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import policies, storage
 from app.core.config import get_settings
 from app.core.errors import AppError, Conflict, NotFound
-from app.modules.auth.schemas import ChannelBrief
+from app.modules.reactions.models import VideoReaction
+from app.modules.subscriptions.models import Subscription
 from app.modules.users.models import Channel, User
 from app.modules.videos.models import Video, VideoAccess, VideoStatus
+from app.modules.videos.presenters import channel_brief
 from app.modules.videos.schemas import (
     AccessEntryOut,
     UploadTicket,
@@ -84,12 +86,8 @@ async def _lock_channel(db: AsyncSession, channel_id: uuid.UUID) -> None:
     await db.execute(select(Channel.id).where(Channel.id == channel_id).with_for_update())
 
 
-def _channel_brief(channel: Channel) -> ChannelBrief:
-    return ChannelBrief(id=channel.id, handle=channel.handle, title=channel.title, avatar_url=None)
-
-
 async def _load(db: AsyncSession, video_id: uuid.UUID) -> Video | None:
-    return await db.get(Video, video_id)
+    return await db.get(Video, video_id, populate_existing=True)
 
 
 async def _is_allowed(db: AsyncSession, actor: User | None, video: Video) -> bool:
@@ -107,7 +105,14 @@ async def _has_open_report(db: AsyncSession, video: Video) -> bool:
     return False  # reports arrive in stage 6 (moderation)
 
 
-def _to_out(video: Video, actor: User | None, *, can_play: bool) -> VideoOut:
+def _to_out(
+    video: Video,
+    actor: User | None,
+    *,
+    can_play: bool,
+    reaction: int | None = None,
+    subscribed: bool = False,
+) -> VideoOut:
     private_details = policies.can_see_private_details(actor, video)
     return VideoOut(
         id=video.id,
@@ -122,13 +127,19 @@ def _to_out(video: Video, actor: User | None, *, can_play: bool) -> VideoOut:
         height=video.height,
         views_count=video.views_count,
         likes_count=video.likes_count,
+        dislikes_count=video.dislikes_count if policies.is_owner(actor, video) else None,
         comments_count=video.comments_count,
         published_at=video.published_at,
         created_at=video.created_at,
-        channel=_channel_brief(video.channel),
-        hls_url=f"/media/{video.hls_prefix}master.m3u8" if can_play and video.hls_prefix else None,
-        thumbnail_url=f"/media/{video.thumbnail_key}" if can_play and video.thumbnail_key else None,
+        channel=channel_brief(video.channel),
+        channel_subscribers=video.channel.subscribers_count,
+        hls_url=storage.media_url(f"{video.hls_prefix}master.m3u8")
+        if can_play and video.hls_prefix
+        else None,
+        thumbnail_url=storage.media_url(video.thumbnail_key) if can_play else None,
         can_edit=policies.can_edit_video(actor, video),
+        viewer_reaction={1: "like", -1: "dislike"}.get(reaction or 0),
+        viewer_subscribed=subscribed,
     )
 
 
@@ -227,21 +238,50 @@ async def complete_upload(db: AsyncSession, actor: User, video_id: uuid.UUID) ->
         return _to_out(video, actor, can_play=False)
 
 
+async def access(db: AsyncSession, actor: User | None, video: Video) -> tuple[bool, bool]:
+    """(can_view, can_play) for `actor` — the single entry point other modules use."""
+    is_allowed = await _is_allowed(db, actor, video)
+    has_report = await _has_open_report(db, video)
+    kwargs = {"is_allowed": is_allowed, "has_open_report": has_report}
+    return (
+        policies.can_view_video(actor, video, **kwargs),
+        policies.can_play_video(actor, video, **kwargs),
+    )
+
+
+async def require_visible(db: AsyncSession, actor: User | None, video_id: uuid.UUID) -> Video:
+    """The video if `actor` may see it, else 404 (VIS-02, VIS-04). Call inside a transaction."""
+    video = await _load(db, video_id)
+    if video is None or not (await access(db, actor, video))[0]:
+        raise NotFound()
+    return video
+
+
 async def get_video(db: AsyncSession, actor: User | None, video_id: uuid.UUID) -> VideoOut:
     async with db.begin():
         video = await _load(db, video_id)
         if video is None:
             raise NotFound()
-        is_allowed = await _is_allowed(db, actor, video)
-        has_report = await _has_open_report(db, video)
-        if not policies.can_view_video(
-            actor, video, is_allowed=is_allowed, has_open_report=has_report
-        ):
+        can_view, can_play = await access(db, actor, video)
+        if not can_view:
             raise NotFound()
-        can_play = policies.can_play_video(
-            actor, video, is_allowed=is_allowed, has_open_report=has_report
-        )
-        return _to_out(video, actor, can_play=can_play)
+        reaction, subscribed = None, False
+        if actor is not None:
+            reaction = await db.scalar(
+                select(VideoReaction.value).where(
+                    VideoReaction.user_id == actor.id, VideoReaction.video_id == video.id
+                )
+            )
+            subscribed = (
+                await db.scalar(
+                    select(Subscription.channel_id).where(
+                        Subscription.subscriber_id == actor.id,
+                        Subscription.channel_id == video.channel_id,
+                    )
+                )
+                is not None
+            )
+        return _to_out(video, actor, can_play=can_play, reaction=reaction, subscribed=subscribed)
 
 
 async def update_video(
@@ -280,7 +320,7 @@ async def list_access(db: AsyncSession, actor: User, video_id: uuid.UUID) -> lis
                 .order_by(Channel.handle)
             )
         ).all()
-        return [AccessEntryOut(channel=_channel_brief(c)) for c in channels]
+        return [AccessEntryOut(channel=channel_brief(c)) for c in channels]
 
 
 async def grant_access(
@@ -299,7 +339,7 @@ async def grant_access(
             )
         )
         if already is not None:  # idempotent, even when the list is full
-            return AccessEntryOut(channel=_channel_brief(channel))
+            return AccessEntryOut(channel=channel_brief(channel))
         # Lock the video row: concurrent grants cannot push the list past the limit.
         await db.execute(select(Video.id).where(Video.id == video_id).with_for_update())
         count = await db.scalar(
@@ -312,7 +352,7 @@ async def grant_access(
             .values(video_id=video_id, user_id=channel.id)
             .on_conflict_do_nothing()
         )
-        return AccessEntryOut(channel=_channel_brief(channel))
+        return AccessEntryOut(channel=channel_brief(channel))
 
 
 async def revoke_access(db: AsyncSession, actor: User, video_id: uuid.UUID, handle: str) -> None:

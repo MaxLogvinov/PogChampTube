@@ -26,10 +26,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker, ping_database
 from app.modules.auth.models import Session
-from app.modules.videos.models import Video, VideoStatus
+from app.modules.videos.models import Video, VideoStatus, VideoView
 from app.worker import jobs
 from app.worker.ffmpeg import ContentError
-from app.worker.handlers import delete_media, transcode
+from app.worker.handlers import delete_media, process_image, transcode
 from app.worker.healthcheck import HEARTBEAT_FILE
 from app.worker.models import Job, JobStatus, JobType
 
@@ -115,10 +115,15 @@ async def finish(
 
 async def process(sessions: async_sessionmaker[AsyncSession], job: jobs.ClaimedJob) -> None:
     video_id = _video_id(job)
+    image_id = (
+        uuid.UUID(job.payload["image_upload_id"]) if "image_upload_id" in job.payload else None
+    )
     renewer = asyncio.create_task(renew_lease(sessions, job.id))
     try:
         if job.type == JobType.transcode_video and video_id:
             await transcode.run(sessions, job.id, video_id, job.attempts)
+        elif job.type == JobType.process_image and image_id:
+            await process_image.run(sessions, image_id)
         elif job.type == JobType.delete_media:
             await delete_media.run(job.payload)
         else:
@@ -135,6 +140,8 @@ async def process(sessions: async_sessionmaker[AsyncSession], job: jobs.ClaimedJ
         logger.info("job %s: content rejected: %s", job.id, exc)
         if video_id:
             await transcode.mark_failed(sessions, video_id, exc.user_message)
+        if image_id:
+            await process_image.mark_failed(sessions, image_id, exc.user_message)
         await finish(sessions, job, JobStatus.failed, error=str(exc))
         return
     except Exception as exc:
@@ -148,6 +155,10 @@ async def process(sessions: async_sessionmaker[AsyncSession], job: jobs.ClaimedJ
         else:
             if video_id:
                 await transcode.mark_failed(sessions, video_id, GENERIC_FAILURE)
+            if image_id:
+                await process_image.mark_failed(
+                    sessions, image_id, "Не удалось обработать изображение"
+                )
             await finish(sessions, job, JobStatus.failed, error=repr(exc))
         return
     finally:
@@ -210,6 +221,7 @@ async def housekeeping(sessions: async_sessionmaker[AsyncSession]) -> None:
                 Job.updated_at < func.now() - timedelta(days=7),
             )
         )
+        await db.execute(delete(VideoView).where(VideoView.day < func.current_date() - 30))
     logger.info("housekeeping done")
 
 
