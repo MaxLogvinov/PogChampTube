@@ -26,20 +26,27 @@ logger = logging.getLogger(__name__)
 
 
 async def run(
-    sessions: async_sessionmaker[AsyncSession], job_id: uuid.UUID, video_id: uuid.UUID
+    sessions: async_sessionmaker[AsyncSession],
+    job_id: uuid.UUID,
+    video_id: uuid.UUID,
+    attempt: int = 1,
 ) -> None:
     s = get_settings()
     async with sessions() as db, db.begin():
-        raw_key = await db.scalar(
-            select(Video.raw_key).where(
-                Video.id == video_id, Video.status == VideoStatus.processing
-            )
-        )
-    if raw_key is None:
-        logger.info("video %s is gone or not processing; nothing to do", video_id)
+        row = (
+            await db.execute(select(Video.status, Video.raw_key).where(Video.id == video_id))
+        ).first()
+    if row is None:
+        # Deleted (maybe while a previous attempt was uploading): make sure nothing is left.
+        await anyio.to_thread.run_sync(storage.delete_media_prefix, f"v/{video_id}/")
         return
+    if row.status != VideoStatus.processing or row.raw_key is None:
+        logger.info("video %s is not processing (%s); nothing to do", video_id, row.status)
+        return
+    raw_key = row.raw_key
 
-    workdir = Path(s.worker_scratch_dir) / str(job_id)
+    # Per attempt: a stale run of the same job can never delete this run's files.
+    workdir = Path(s.worker_scratch_dir) / f"{job_id}-{attempt}"
     shutil.rmtree(workdir, ignore_errors=True)  # leftovers of a crashed attempt
     out = workdir / "out"
     out.mkdir(parents=True)
@@ -65,7 +72,9 @@ async def run(
             )
             entries.append((variant, w, h))
         (out / "master.m3u8").write_text(ffmpeg.master_playlist(entries), encoding="utf-8")
-        await ffmpeg.thumbnail(src, out / "thumb.jpg", at_s=probe.duration_s * 0.1)
+        await ffmpeg.thumbnail(
+            src, out / "thumb.jpg", at_s=probe.duration_s * 0.1, video_index=probe.video_index
+        )
 
         prefix = f"v/{video_id}/"
         await anyio.to_thread.run_sync(storage.upload_media_dir, out, prefix)
@@ -106,15 +115,31 @@ async def mark_failed(
     sessions: async_sessionmaker[AsyncSession], video_id: uuid.UUID, reason: str
 ) -> None:
     async with sessions() as db, db.begin():
+        raw_key = await db.scalar(
+            select(Video.raw_key).where(
+                Video.id == video_id,
+                Video.status.in_([VideoStatus.processing, VideoStatus.queued]),
+            )
+        )
         await db.execute(
             update(Video)
             .where(
                 Video.id == video_id,
                 Video.status.in_([VideoStatus.processing, VideoStatus.queued]),
             )
-            .values(status=VideoStatus.failed, failure_reason=reason, updated_at=func.now())
+            .values(
+                status=VideoStatus.failed,
+                failure_reason=reason,
+                raw_key=None,
+                updated_at=func.now(),
+            )
             .execution_options(synchronize_session=False)
         )
+    if raw_key:  # a rejected source is useless: don't keep it until lifecycle expiry
+        try:
+            await anyio.to_thread.run_sync(storage.delete_raw, raw_key)
+        except Exception:
+            logger.warning("could not delete raw object of video %s", video_id, exc_info=True)
 
 
 async def requeue(sessions: async_sessionmaker[AsyncSession], video_id: uuid.UUID) -> None:

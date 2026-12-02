@@ -5,7 +5,7 @@ Transitions are conditional UPDATEs (`WHERE status = :from`), so races resolve i
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, func, select, update
@@ -54,6 +54,12 @@ class TooManyUploads(AppError):
     message = "Too many unfinished uploads. Finish or delete some first."
 
 
+class TooManyInFlight(AppError):
+    status_code = 429
+    code = "too_many_in_flight"
+    message = "Too many videos are being processed. Wait until they are ready."
+
+
 class AllowlistFull(Conflict):
     code = "allowlist_full"
     message = f"A video can be shared with at most {MAX_ALLOWLIST} channels"
@@ -71,6 +77,11 @@ class ChannelNotFound(NotFound):
 
 
 # --- helpers ---
+
+
+async def _lock_channel(db: AsyncSession, channel_id: uuid.UUID) -> None:
+    """Serialise per-user limit checks: parallel requests cannot all pass the same count."""
+    await db.execute(select(Channel.id).where(Channel.id == channel_id).with_for_update())
 
 
 def _channel_brief(channel: Channel) -> ChannelBrief:
@@ -135,6 +146,7 @@ async def _load_owned(db: AsyncSession, actor: User, video_id: uuid.UUID) -> Vid
 async def create_video(db: AsyncSession, actor: User, data: VideoCreateIn) -> VideoCreatedOut:
     s = get_settings()
     async with db.begin():
+        await _lock_channel(db, actor.id)
         pending = await db.scalar(
             select(func.count())
             .select_from(Video)
@@ -186,6 +198,17 @@ async def complete_upload(db: AsyncSession, actor: User, video_id: uuid.UUID) ->
         raise UploadTooLarge()
 
     async with db.begin():
+        await _lock_channel(db, actor.id)
+        in_flight = await db.scalar(
+            select(func.count())
+            .select_from(Video)
+            .where(
+                Video.channel_id == actor.id,
+                Video.status.in_([VideoStatus.queued, VideoStatus.processing]),
+            )
+        )
+        if (in_flight or 0) >= get_settings().max_in_flight:
+            raise TooManyInFlight()
         # Conditional transition: of two concurrent calls exactly one wins (UPL-08).
         moved = await db.scalar(
             update(Video)
@@ -228,7 +251,6 @@ async def update_video(
         video = await _load_owned(db, actor, video_id)
         for field in data.model_fields_set:  # only the three whitelisted fields exist here
             setattr(video, field, getattr(data, field))
-        video.updated_at = datetime.now(UTC)
         await db.flush()
         can_play = policies.can_play_video(actor, video, is_allowed=False, has_open_report=False)
         return _to_out(video, actor, can_play=can_play)
@@ -271,6 +293,15 @@ async def grant_access(
             raise ChannelNotFound()
         if channel.id == actor.id:
             raise CannotShareWithSelf()
+        already = await db.scalar(
+            select(VideoAccess.user_id).where(
+                VideoAccess.video_id == video_id, VideoAccess.user_id == channel.id
+            )
+        )
+        if already is not None:  # idempotent, even when the list is full
+            return AccessEntryOut(channel=_channel_brief(channel))
+        # Lock the video row: concurrent grants cannot push the list past the limit.
+        await db.execute(select(Video.id).where(Video.id == video_id).with_for_update())
         count = await db.scalar(
             select(func.count()).select_from(VideoAccess).where(VideoAccess.video_id == video_id)
         )

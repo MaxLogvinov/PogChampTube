@@ -38,6 +38,12 @@ class VideoUpdateIn(BaseModel):
         return self
 
 
+class NoBody(BaseModel):
+    """Endpoints that take no input reject any fields (e.g. a client-chosen key, UPL-06)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class UploadTicket(BaseModel):
     """Presigned POST: send a multipart form with `fields` + `Content-Type` + `file` to `url`."""
 

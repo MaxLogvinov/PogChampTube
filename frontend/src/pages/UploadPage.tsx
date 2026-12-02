@@ -6,6 +6,7 @@ import { ApiError } from "../api/client";
 import {
   completeUpload,
   createVideo,
+  deleteVideo,
   getVideo,
   grantAccess,
   listAccess,
@@ -13,6 +14,7 @@ import {
   updateVideo,
   uploadToStorage,
   UploadError,
+  videoKeys,
   type Video,
   type Visibility,
 } from "../api/videos";
@@ -28,7 +30,7 @@ const VISIBILITY: { value: Visibility; label: string; hint: string }[] = [
   { value: "private", label: "Ограниченный доступ", hint: "Только вы и те, кого вы добавите" },
 ];
 
-type Phase = "pick" | "uploading" | "processing" | "done" | "error";
+type Phase = "pick" | "uploading" | "processing" | "error";
 
 const titleFromFile = (name: string) =>
   name.replace(/\.[^.]+$/, "").slice(0, 100) || "Без названия";
@@ -50,9 +52,9 @@ export function UploadPage() {
 
   // Status polling until processing ends (UI-05).
   const status = useQuery({
-    queryKey: ["video", videoId],
+    queryKey: videoKeys.one(videoId ?? ""),
     queryFn: () => getVideo(videoId!),
-    enabled: videoId !== null && (phase === "processing" || phase === "done"),
+    enabled: videoId !== null && phase === "processing",
     refetchInterval: (q) => {
       const s = q.state.data?.status;
       return s === "ready" || s === "failed" ? false : 2000;
@@ -70,8 +72,14 @@ export function UploadPage() {
 
   const save = useMutation({
     mutationFn: () => updateVideo(videoId!, { title, description, visibility }),
-    onSuccess: (v) => qc.setQueryData(["video", v.id], v),
+    onSuccess: (v) => qc.setQueryData(videoKeys.one(v.id), v),
   });
+
+  // Latest form values for the async upload flow (its closure would see stale state).
+  const formRef = useRef({ title, description, visibility });
+  useEffect(() => {
+    formRef.current = { title, description, visibility };
+  }, [title, description, visibility]);
 
   if (isPending) return null;
   if (!me) return <Navigate to="/login?next=%2Fupload" replace />;
@@ -87,22 +95,36 @@ export function UploadPage() {
     setTitle(initialTitle);
     setPhase("uploading");
     abortRef.current = new AbortController();
+    const sent = { title: initialTitle, description, visibility };
+    let createdId: string | null = null;
     try {
-      const { video: created, upload } = await createVideo({
-        title: initialTitle,
-        description,
-        visibility,
-      });
+      const { video: created, upload } = await createVideo(sent);
+      createdId = created.id;
       setVideoId(created.id);
       await uploadToStorage(upload, picked, setProgress, abortRef.current.signal);
-      const queued = await completeUpload(created.id);
-      qc.setQueryData(["video", created.id], queued);
+      let current = await completeUpload(created.id);
+      // Edits made while the file was uploading are kept, not lost (UPL-02).
+      const latest = formRef.current;
+      if (
+        latest.title.trim() &&
+        (latest.title !== sent.title ||
+          latest.description !== sent.description ||
+          latest.visibility !== sent.visibility)
+      ) {
+        current = await updateVideo(created.id, latest);
+      }
+      qc.setQueryData(videoKeys.one(created.id), current);
       setPhase("processing");
     } catch (e) {
       setPhase("error");
+      // An unfinished draft would count against the pending-upload limit: drop it.
+      if (createdId) void deleteVideo(createdId).catch(() => undefined);
+      setVideoId(null);
       if (e instanceof UploadError) setError(e.message);
       else if (e instanceof ApiError && e.code === "too_many_uploads")
         setError("Слишком много незавершённых загрузок. Подождите или удалите их.");
+      else if (e instanceof ApiError && e.code === "too_many_in_flight")
+        setError("Уже обрабатываются три ваших видео. Дождитесь их готовности.");
       else setError("Не удалось загрузить видео. Попробуйте ещё раз.");
     }
   };
@@ -189,7 +211,10 @@ export function UploadPage() {
               value={title}
               maxLength={100}
               required
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                save.reset();
+              }}
             />
             <span className={styles.counter}>{title.length}/100</span>
           </label>
@@ -201,7 +226,10 @@ export function UploadPage() {
               maxLength={5000}
               rows={6}
               placeholder="Расскажите, о чём ваше видео"
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                save.reset();
+              }}
             />
             <span className={styles.counter}>{description.length}/5000</span>
           </label>
@@ -214,7 +242,10 @@ export function UploadPage() {
                   name="visibility"
                   value={v.value}
                   checked={visibility === v.value}
-                  onChange={() => setVisibility(v.value)}
+                  onChange={() => {
+                    setVisibility(v.value);
+                    save.reset();
+                  }}
                 />
                 <span>
                   <span className={styles.radioLabel}>{v.label}</span>
@@ -317,7 +348,7 @@ function StatusLine({
 
 function AccessPanel({ videoId }: { videoId: string }) {
   const qc = useQueryClient();
-  const key = ["video-access", videoId];
+  const key = videoKeys.access(videoId);
   const list = useQuery({ queryKey: key, queryFn: () => listAccess(videoId) });
   const [handle, setHandle] = useState("");
   const grant = useMutation({

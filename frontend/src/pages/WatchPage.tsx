@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { ApiError } from "../api/client";
-import { getVideo, type Video } from "../api/videos";
+import { getVideo, type Video, videoKeys } from "../api/videos";
 import { Player } from "../components/player/Player";
 import { Avatar } from "../components/ui/Avatar";
 import { formatDate, formatViews, timeAgo } from "../lib/format";
@@ -17,7 +17,7 @@ export function WatchPage() {
   const id = params.get("v") ?? "";
   const valid = UUID_RE.test(id);
   const query = useQuery({
-    queryKey: ["video", id],
+    queryKey: videoKeys.one(id),
     queryFn: () => getVideo(id),
     enabled: valid,
     retry: (count, e) => !(e instanceof ApiError && e.status < 500) && count < 2,
@@ -35,7 +35,8 @@ export function WatchPage() {
   if (query.isError) {
     return <div className={styles.page}>Не удалось загрузить видео. Обновите страницу.</div>;
   }
-  return <Watch video={query.data} />;
+  // key: a different video starts with fresh player/description state.
+  return <Watch key={query.data.id} video={query.data} />;
 }
 
 function Watch({ video }: { video: Video }) {
@@ -77,12 +78,16 @@ function Watch({ video }: { video: Video }) {
 function OwnerStatus({ video }: { video: Video }) {
   const text =
     video.moderation_state === "hidden"
-      ? "Видео скрыто модерацией. Его видите только вы."
+      ? video.can_edit
+        ? "Видео скрыто модерацией и недоступно зрителям."
+        : "Видео скрыто модерацией."
       : video.status === "failed"
         ? (video.failure_reason ?? "Не удалось обработать видео")
-        : video.status === "ready"
-          ? "Видео недоступно для воспроизведения"
-          : "Видео обрабатывается. Страница обновится сама.";
+        : video.status === "uploading"
+          ? "Файл ещё не загружен."
+          : video.status === "ready"
+            ? "Видео недоступно для воспроизведения"
+            : "Видео обрабатывается. Страница обновится сама.";
   return (
     <div className={styles.placeholder} role="status">
       {text}

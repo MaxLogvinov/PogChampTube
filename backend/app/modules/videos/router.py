@@ -3,16 +3,17 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Response, status
+from fastapi import APIRouter, Body, Depends, Path, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.errors import responses
 from app.core.security import CurrentUser, OptionalUser
-from app.modules.users.models import HANDLE_PATTERN
+from app.modules.users.models import HANDLE_PATTERN_ANY_CASE
 from app.modules.videos import service
 from app.modules.videos.schemas import (
     AccessEntryOut,
+    NoBody,
     VideoCreatedOut,
     VideoCreateIn,
     VideoOut,
@@ -22,7 +23,7 @@ from app.modules.videos.schemas import (
 router = APIRouter(prefix="/api/v1/videos", tags=["videos"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 VideoId = Annotated[uuid.UUID, Path(description="Video id")]
-Handle = Annotated[str, Path(pattern=HANDLE_PATTERN.replace("a-z", "A-Za-z"))]
+Handle = Annotated[str, Path(pattern=HANDLE_PATTERN_ANY_CASE)]
 
 
 @router.post(
@@ -55,7 +56,12 @@ async def create_video(data: VideoCreateIn, user: CurrentUser, db: Db) -> VideoC
     response_model=VideoOut,
     responses=responses(401, 403, 404, 409, 413),
 )
-async def complete_upload(video_id: VideoId, user: CurrentUser, db: Db) -> VideoOut:
+async def complete_upload(
+    video_id: VideoId,
+    user: CurrentUser,
+    db: Db,
+    _body: Annotated[NoBody | None, Body()] = None,
+) -> VideoOut:
     return await service.complete_upload(db, user, video_id)
 
 

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 2 * 1024**3
     upload_policy_ttl_s: int = 3600
     max_pending_uploads: int = 10  # videos in `uploading` created in the last 24 h (UPL-09)
+    max_in_flight: int = 3  # videos queued or processing per user: one account can't hog the worker
     max_duration_s: int = 3600
     max_dimension_px: int = 4096
     max_fps: float = 60.0

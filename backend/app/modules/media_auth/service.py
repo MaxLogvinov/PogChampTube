@@ -9,6 +9,7 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from app.core import policies, storage
 from app.core.config import get_settings
@@ -29,18 +30,21 @@ async def authorize(db: AsyncSession, actor: User | None, original_uri: str) -> 
     """Return the presigned upstream path for nginx, or None to deny."""
     ttl = get_settings().media_url_ttl_s
 
-    image = IMAGE_PATH.match(original_uri)
+    image = IMAGE_PATH.fullmatch(original_uri)
     if image:  # channel avatars and banners are public by definition
         return storage.presign_media_path(image["key"], ttl)
 
-    match = VIDEO_PATH.match(original_uri)
+    match = VIDEO_PATH.fullmatch(original_uri)
     if not match:
         return None
     video_id = uuid.UUID(match["id"])
     rest = match["rest"]
 
     async with db.begin():
-        video = await db.get(Video, video_id)
+        # No channel join: this runs for every HLS segment.
+        video = await db.scalar(
+            select(Video).options(raiseload(Video.channel)).where(Video.id == video_id)
+        )
         if video is None:
             return None
         is_allowed = actor is not None and (

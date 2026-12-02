@@ -22,8 +22,20 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 FORMAT_WHITELIST = "mov,mp4,m4a,3gp,matroska,webm,avi,flv,mpegts,ogg"
-SAFE_INPUT = ["-protocol_whitelist", "file,pipe", "-format_whitelist", FORMAT_WHITELIST]
+# Decoders allowed to touch untrusted data (defence in depth for threat E2): mainstream video
+# and audio codecs, plus mjpeg/png for cover art embedded in MP4/MKV.
+CODEC_WHITELIST = (
+    "h264,hevc,vp8,vp9,av1,libdav1d,mpeg4,mpeg2video,mpeg1video,"
+    "aac,mp3,mp3float,opus,libopus,vorbis,ac3,ac3_fixed,eac3,flac,alac,"
+    "pcm_s16le,pcm_s24le,pcm_f32le,mjpeg,png"
+)
+SAFE_INPUT = [
+    "-protocol_whitelist", "file,pipe",
+    "-format_whitelist", FORMAT_WHITELIST,
+    "-codec_whitelist", CODEC_WHITELIST,
+]  # fmt: skip
 PROBE_TIMEOUT_S = 60
+MAX_STREAMS = 16
 
 
 class ContentError(Exception):
@@ -52,6 +64,10 @@ async def run(args: list[str], *, timeout_s: float) -> bytes:
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+    except asyncio.CancelledError:  # worker shutdown: never leave ffmpeg running
+        proc.kill()
+        await proc.wait()
+        raise
     except TimeoutError:
         proc.kill()
         await proc.wait()
@@ -73,8 +89,9 @@ class ProbeResult:
     width: int
     height: int
     fps: float
-    video_streams: int
-    audio_streams: int
+    video_index: int  # absolute stream index of the real video (not cover art)
+    audio_index: int | None  # first audio stream, if any
+    stream_count: int
 
 
 def _fps(rate: str | None) -> float:
@@ -118,8 +135,9 @@ async def probe(path: Path) -> ProbeResult:
         width=int(v.get("width") or 0),
         height=int(v.get("height") or 0),
         fps=_fps(v.get("avg_frame_rate")) or _fps(v.get("r_frame_rate")),
-        video_streams=len(videos),
-        audio_streams=len(audios),
+        video_index=int(v.get("index", 0)),
+        audio_index=int(audios[0].get("index", 0)) if audios else None,
+        stream_count=len(streams),
     )
 
 
@@ -127,10 +145,8 @@ def validate(p: ProbeResult, *, max_duration_s: int, max_dimension_px: int, max_
     """Reject files we will not process (WRK-03…WRK-05). Messages are shown to the owner."""
     if not p.format_names & set(FORMAT_WHITELIST.split(",")):
         raise ContentError(NOT_A_VIDEO, f"format {sorted(p.format_names)}")
-    if p.video_streams != 1 or p.audio_streams > 1:
-        raise ContentError(
-            "Видео должно содержать одну видеодорожку и не больше одной аудиодорожки"
-        )
+    if p.stream_count > MAX_STREAMS:  # pathological files with thousands of streams
+        raise ContentError(NOT_A_VIDEO, f"{p.stream_count} streams")
     if p.width <= 0 or p.height <= 0 or p.duration_s <= 0:
         raise ContentError(NOT_A_VIDEO, "empty or zero-sized video")
     if p.duration_s > max_duration_s:
@@ -183,8 +199,12 @@ async def transcode_variant(
         "ffmpeg", "-nostdin", "-y", "-v", "error", *SAFE_INPUT, "-i", str(src),
         # Never trust container headers about duration: cap the output too (threat D2).
         "-t", str(max_duration_s),
-        "-map", "0:v:0", "-map", "0:a:0?",
+        # Absolute indexes from ffprobe: cover art stored before the video is never picked.
+        "-map", f"0:{p.video_index}",
+        *(["-map", f"0:{p.audio_index}"] if p.audio_index is not None else []),
         "-vf", f"scale={w}:{h}", "-pix_fmt", "yuv420p",
+        # Containers can lie about the frame rate (VFR, dense timestamps): cap the output.
+        "-fpsmax", "60",
         "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high",
         "-b:v", f"{v.video_kbps}k", "-maxrate", f"{int(v.video_kbps * 1.07)}k",
         "-bufsize", f"{int(v.video_kbps * 1.5)}k",
@@ -199,11 +219,13 @@ async def transcode_variant(
     return w, h
 
 
-async def thumbnail(src: Path, dest: Path, at_s: float, *, timeout_s: float = 120) -> None:
+async def thumbnail(
+    src: Path, dest: Path, at_s: float, *, video_index: int, timeout_s: float = 120
+) -> None:
     await run(
         [
             "ffmpeg", "-nostdin", "-y", "-v", "error", *SAFE_INPUT,
-            "-ss", f"{at_s:.2f}", "-i", str(src), "-frames:v", "1",
+            "-ss", f"{at_s:.2f}", "-i", str(src), "-map", f"0:{video_index}", "-frames:v", "1",
             "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
             "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black",
             "-q:v", "3", str(dest),

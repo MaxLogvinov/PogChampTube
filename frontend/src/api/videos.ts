@@ -26,6 +26,12 @@ export interface Video {
   can_edit: boolean;
 }
 
+/** TanStack Query keys for videos, shared by every page that reads them. */
+export const videoKeys = {
+  one: (id: string) => ["video", id] as const,
+  access: (id: string) => ["video", id, "access"] as const,
+};
+
 export interface UploadTicket {
   url: string;
   fields: Record<string, string>;

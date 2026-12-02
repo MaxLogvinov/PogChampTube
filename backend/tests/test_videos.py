@@ -139,7 +139,7 @@ async def test_complete_ignores_any_key_in_the_request(make_client: Make) -> Non
     owner, _ = await signup(make_client, "owner")
     vid = (await create(owner))["video"]["id"]
     r = await owner.post(f"/api/v1/videos/{vid}/complete", json={"key": "../../x"})
-    assert r.status_code in (409, 422)  # nothing uploaded; the body is never read
+    assert r.status_code == 422
 
 
 async def test_pending_upload_limit(make_client: Make) -> None:
@@ -282,8 +282,11 @@ async def test_allowlist_grant_and_revoke(make_client: Make) -> None:
     assert [
         e["channel"]["handle"] for e in (await owner.get(f"/api/v1/videos/{vid}/access")).json()
     ] == ["friend"]
+    assert (await media(friend, f"/media/v/{vid}/360p/seg_00000.ts")).status_code == 204
     assert (await owner.delete(f"/api/v1/videos/{vid}/access/friend")).status_code == 204
     assert (await friend.get(f"/api/v1/videos/{vid}")).status_code == 404
+    # MED-05: the very next segment is denied too
+    assert (await media(friend, f"/media/v/{vid}/360p/seg_00001.ts")).status_code == 403
 
 
 async def test_allowlist_errors(make_client: Make) -> None:
@@ -373,3 +376,65 @@ async def test_public_images_are_served(make_client: Make) -> None:
     # AC: MED-10
     r = await media(make_client(), f"/media/i/{uuid.uuid4().hex}.webp")
     assert r.status_code == 204
+
+
+async def test_allowlist_is_capped_at_50(make_client: Make) -> None:
+    # AC: VID-08
+    owner, _ = await signup(make_client, "owner")
+    vid = (await create(owner))["video"]["id"]
+    await sql(
+        "INSERT INTO users (id, email, password_hash) "
+        "SELECT gen_random_uuid(), 'u' || g || '@example.com', 'x' FROM generate_series(1, 51) g"
+    )
+    await sql(
+        "INSERT INTO channels (id, handle, title) "
+        "SELECT id, 'user_' || split_part(email, '@', 1), 'U' FROM users WHERE password_hash = 'x'"
+    )
+    for i in range(1, 51):
+        assert (await owner.put(f"/api/v1/videos/{vid}/access/user_u{i}")).status_code == 200
+    over = await owner.put(f"/api/v1/videos/{vid}/access/user_u51")
+    assert over.status_code == 409 and over.json()["error"]["code"] == "allowlist_full"
+    # re-granting an existing entry stays idempotent at the limit
+    assert (await owner.put(f"/api/v1/videos/{vid}/access/user_u1")).status_code == 200
+
+
+async def test_failed_enqueue_rolls_back_the_status_change(
+    make_client: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # AC: VID-02 — status change and job are one transaction: neither or both
+    from app.modules.videos import service as video_service
+
+    owner, _ = await signup(make_client, "owner")
+    body = await create(owner)
+    await asyncio.to_thread(post_to_storage, body["upload"], SMALL)
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(video_service, "enqueue", boom)
+    with pytest.raises(RuntimeError):
+        await owner.post(f"/api/v1/videos/{body['video']['id']}/complete")
+    assert await sql("SELECT status FROM videos") == [("uploading",)]
+    assert await sql("SELECT 1 FROM jobs") == []
+
+
+async def test_in_flight_limit_protects_the_worker(make_client: Make) -> None:
+    # Security review: one account must not monopolise processing
+    owner, _ = await signup(make_client, "owner")
+    for _ in range(3):
+        await upload_video(owner, SMALL)
+    body = await create(owner)
+    await asyncio.to_thread(post_to_storage, body["upload"], SMALL)
+    r = await owner.post(f"/api/v1/videos/{body['video']['id']}/complete")
+    assert r.status_code == 429 and r.json()["error"]["code"] == "too_many_in_flight"
+    assert len(await sql("SELECT 1 FROM jobs")) == 3
+
+
+async def test_parallel_creates_cannot_bypass_the_pending_limit(make_client: Make) -> None:
+    # AC: UPL-09 under concurrency
+    owner, _ = await signup(make_client, "owner")
+    results = await asyncio.gather(
+        *(owner.post("/api/v1/videos", json={"title": f"v{i}"}) for i in range(25))
+    )
+    assert sum(r.status_code == 201 for r in results) == 10
+    assert len(await sql("SELECT 1 FROM videos WHERE status = 'uploading'")) == 10

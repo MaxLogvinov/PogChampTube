@@ -21,6 +21,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.db import Base, CreatedAtMixin, TimestampMixin
 
 HANDLE_PATTERN = r"^[a-z0-9_]{3,30}$"
+# For path parameters: handles are case-insensitive on input and lowercased by the service.
+HANDLE_PATTERN_ANY_CASE = r"^[A-Za-z0-9_]{3,30}$"
 
 
 class UserRole(enum.StrEnum):

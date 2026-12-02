@@ -24,6 +24,8 @@ from app.core import storage
 from app.core.config import get_settings
 from app.worker import __main__ as worker
 from app.worker import ffmpeg, jobs
+from app.worker.handlers import transcode as transcode_handler
+from app.worker.models import JobStatus
 from tests.conftest import FIXTURES, make_video_file, signup, sql, upload_video
 
 pytestmark = pytest.mark.anyio
@@ -257,18 +259,30 @@ async def test_job_of_a_dead_worker_is_reclaimed(
 async def test_two_workers_never_get_the_same_job(
     make_client: Make, worker_storage: Any, worker_db: Any
 ) -> None:
-    # AC: WRK-10
+    # AC: WRK-10 — deterministic: the first claim's transaction is still open (row locked,
+    # lease not committed yet) when the second worker looks: SKIP LOCKED makes it skip.
     owner, _ = await signup(make_client, "owner")
     await upload_video(owner, make_video_file("small.mp4").read_bytes())
+    async with worker_db() as first, first.begin():
+        assert await jobs.claim(first, timedelta(minutes=5)) is not None
+        async with worker_db() as second, second.begin():
+            assert await jobs.claim(second, timedelta(minutes=5)) is None
+        await first.rollback()
 
-    async def grab() -> Any:
-        async with worker_db() as db, db.begin():
-            job = await jobs.claim(db, timedelta(minutes=5))
-            await asyncio.sleep(0.3)  # hold the row lock while the other one tries
-            return job
 
-    first, second = await asyncio.gather(grab(), grab())
-    assert [first is None, second is None].count(True) == 1
+async def test_stale_run_cannot_overwrite_the_reclaimed_job(
+    make_client: Make, worker_storage: Any, worker_db: Any
+) -> None:
+    # Security review: a run whose lease expired must not record its outcome
+    owner, _ = await signup(make_client, "owner")
+    await upload_video(owner, make_video_file("small.mp4").read_bytes())
+    async with worker_db() as db, db.begin():
+        stale = await jobs.claim(db, timedelta(seconds=-1))  # lease already expired
+    async with worker_db() as db, db.begin():
+        current = await jobs.claim(db, timedelta(minutes=5))
+    assert stale is not None and current is not None and current.attempts == 2
+    await worker.finish(worker_db, stale, JobStatus.failed, error="late")
+    assert await sql("SELECT status, attempts, last_error FROM jobs") == [("running", 2, None)]
 
 
 async def test_poison_job_is_not_reclaimed_forever(
@@ -283,7 +297,7 @@ async def test_poison_job_is_not_reclaimed_forever(
     )
     async with worker_db() as db, db.begin():
         assert await jobs.claim(db, timedelta(minutes=5)) is None
-    await worker.housekeeping(worker_db)
+    assert await worker.fail_exhausted_jobs(worker_db) == 1
     assert await sql("SELECT status FROM jobs") == [("failed",)]
     assert (await video_row(vid))["status"] == "failed"
 
@@ -323,3 +337,46 @@ async def test_delete_media_job_removes_objects(
 
 def test_fixtures_dir_is_outside_the_repo() -> None:
     assert FIXTURES.is_absolute() and str(FIXTURES).startswith("/tmp")
+
+
+async def test_shutdown_requeues_the_job_without_spending_an_attempt(
+    make_client: Make, worker_storage: Any, worker_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review finding: SIGTERM during a transcode must not leave the video "processing"
+    owner, _ = await signup(make_client, "owner")
+    vid = await upload_video(owner, make_video_file("small.mp4").read_bytes())
+    started = asyncio.Event()
+
+    async def slow_transcode(*args: Any) -> None:
+        started.set()
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(transcode_handler, "run", slow_transcode)
+    job = await worker.claim_next(worker_db)
+    assert job is not None
+    task = asyncio.create_task(worker.process(worker_db, job))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await sql("SELECT status, attempts FROM jobs") == [("queued", 0)]
+    assert (await video_row(vid))["status"] == "queued"
+
+
+async def test_lease_is_renewed_while_the_handler_runs(
+    make_client: Make, worker_storage: Any, worker_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A long transcode keeps its job: the lease is extended, never left to expire
+    monkeypatch.setattr(worker, "LEASE_RENEW_EVERY_S", 0.2)
+    owner, _ = await signup(make_client, "owner")
+    await upload_video(owner, make_video_file("small.mp4").read_bytes())
+
+    async def slow_transcode(*args: Any) -> None:
+        await sql("UPDATE jobs SET locked_until = now() - interval '1 second'")  # about to expire
+        await asyncio.sleep(0.6)
+        [(locked_ok,)] = await sql("SELECT locked_until > now() + interval '1 minute' FROM jobs")
+        assert locked_ok, "lease was not renewed"
+
+    monkeypatch.setattr(transcode_handler, "run", slow_transcode)
+    await run_one(worker_db)
+    assert await sql("SELECT status FROM jobs") == [("done",)]

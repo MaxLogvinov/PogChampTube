@@ -48,7 +48,10 @@ class Client:
 
     def json(self, method: str, path: str, body: object | None = None) -> tuple[int, dict]:
         status, data = self.call(method, path, body)
-        return status, json.loads(data or b"{}")
+        try:
+            return status, json.loads(data or b"{}")
+        except ValueError:  # e.g. nginx 429/502 pages are HTML
+            return status, {"non_json_body": data[:200].decode(errors="replace")}
 
 
 def multipart(fields: dict[str, str], file_bytes: bytes) -> tuple[bytes, str]:
