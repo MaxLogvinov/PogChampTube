@@ -47,7 +47,7 @@ docs/                    plan, adr, architecture, database, security
 - Пароли — только Argon2id. Сессии — httpOnly + Secure + SameSite=Lax cookie, в БД хранится только хэш токена.
 - Изменяющие запросы проходят CSRF-проверку (Origin + `X-Requested-With`).
 - SQL — только через ORM или bound-параметры, без f-строк.
-- Frontend: без вставки сырого HTML (правило `react/no-danger`), без `eval`, без inline-скриптов (строгая CSP).
+- Frontend: без вставки сырого HTML (ESLint-правило `@eslint-react/dom-no-dangerously-set-innerhtml`), без `eval`, без inline-скриптов (строгая CSP).
 - Новая зависимость — только популярная и поддерживаемая, версия фиксируется в lock-файле. Сообщить инженеру, зачем она нужна.
 
 ## Definition of Done для задачи

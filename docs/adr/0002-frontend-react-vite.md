@@ -23,3 +23,6 @@
 - **Jinja2 + HTMX** — меньше JS, но плеер, прогресс загрузки и оптимистичные реакции всё равно требуют JS. Похожесть на YouTube достигается сложнее.
 - **Next.js** — SSR требует Node-сервер в runtime и усложняет CSP и деплой.
 - **MUI/Ant/shadcn** — узнаваемый «не-YouTube» вид, лишний вес, inline-стили конфликтуют со строгой CSP.
+
+## Дополнение (2026-12-02, ревью этапа 3)
+ESLint 9 объявлен неподдерживаемым, а `eslint-plugin-react` не поддерживает ESLint 10. Поэтому линтер — ESLint 10 + `@eslint-react/eslint-plugin`, и запрет сырого HTML обеспечивает правило `@eslint-react/dom-no-dangerously-set-innerhtml` (вместо `react/no-danger`). Смысл решения не меняется.
