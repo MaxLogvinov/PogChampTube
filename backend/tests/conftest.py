@@ -1,4 +1,8 @@
+import asyncio
+import subprocess
+import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -24,7 +28,9 @@ def anyio_backend() -> str:
 
 async def _wipe() -> None:
     async with get_engine().begin() as conn:
-        await conn.execute(text("DELETE FROM users"))  # cascades to channels and sessions
+        await conn.execute(text("DELETE FROM jobs"))
+        # cascades to channels, sessions, videos and the allowlist
+        await conn.execute(text("DELETE FROM users"))
 
 
 @pytest.fixture(autouse=True)
@@ -85,3 +91,75 @@ async def register(
             "channel_title": channel_title,
         },
     )
+
+
+# --- shared helpers for video tests ---
+
+FIXTURES = Path("/tmp/pct-fixtures")
+
+
+async def sql(query: str, **params: Any) -> list[Any]:
+    async with get_engine().begin() as conn:
+        result = await conn.execute(text(query), params)
+        return list(result.all()) if result.returns_rows else []
+
+
+async def signup(make: Any, handle: str) -> tuple[httpx.AsyncClient, uuid.UUID]:
+    """A new signed-in user with its own cookie jar."""
+    c: httpx.AsyncClient = make()
+    r = await register(c, email=f"{handle}@example.com", handle=handle, channel_title=handle)
+    assert r.status_code == 201, r.text
+    return c, uuid.UUID(r.json()["id"])
+
+
+def make_video_file(
+    name: str,
+    *,
+    size: str = "640x360",
+    duration: float = 2,
+    rate: int = 25,
+    extra: list[str] | None = None,
+) -> Path:
+    """Generate a small real video with ffmpeg (cached per name). Test-only helper:
+    production code runs ffmpeg exclusively through app.worker.ffmpeg."""
+    FIXTURES.mkdir(exist_ok=True)
+    path = FIXTURES / name
+    if not path.exists():
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", f"testsrc=duration={duration}:size={size}:rate={rate}",
+                "-f", "lavfi", "-i", f"sine=duration={duration}",
+                "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                *(extra or []), str(path),
+            ],
+            check=True,
+        )  # fmt: skip
+    return path
+
+
+def post_to_storage(
+    upload: dict[str, Any], data: bytes, content_type: str = "video/mp4", key: str | None = None
+) -> httpx.Response:
+    """Do what the browser does with the presigned POST (via the internal storage URL)."""
+    fields = dict(upload["fields"])
+    if key is not None:
+        fields["key"] = key
+    fields["Content-Type"] = content_type
+    return httpx.post(
+        "http://garage:3900/raw", data=fields, files={"file": ("video.mp4", data)}, timeout=60
+    )
+
+
+async def upload_video(client: httpx.AsyncClient, data: bytes, **create: Any) -> uuid.UUID:
+    """Create + upload + complete; returns the video id (status: queued)."""
+    body = {"title": "Test video", **create}
+    r = await client.post("/api/v1/videos", json=body)
+    assert r.status_code == 201, r.text
+    ticket = r.json()
+    up = await asyncio.to_thread(post_to_storage, ticket["upload"], data)
+    assert up.status_code in (200, 201, 204), up.text
+    vid = uuid.UUID(ticket["video"]["id"])
+    done = await client.post(f"/api/v1/videos/{vid}/complete")
+    assert done.status_code == 202, done.text
+    return vid

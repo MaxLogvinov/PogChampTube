@@ -1,0 +1,133 @@
+"""HTTP layer for videos: parse → call service → respond (invariant 3)."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import get_db
+from app.core.errors import responses
+from app.core.security import CurrentUser, OptionalUser
+from app.modules.users.models import HANDLE_PATTERN
+from app.modules.videos import service
+from app.modules.videos.schemas import (
+    AccessEntryOut,
+    VideoCreatedOut,
+    VideoCreateIn,
+    VideoOut,
+    VideoUpdateIn,
+)
+
+router = APIRouter(prefix="/api/v1/videos", tags=["videos"])
+Db = Annotated[AsyncSession, Depends(get_db)]
+VideoId = Annotated[uuid.UUID, Path(description="Video id")]
+Handle = Annotated[str, Path(pattern=HANDLE_PATTERN.replace("a-z", "A-Za-z"))]
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a video and get an upload ticket",
+    description=(
+        "Creates the video in `uploading` state and returns a presigned POST. The browser "
+        "uploads the file directly to object storage (multipart form: every field from "
+        "`upload.fields`, then `Content-Type` starting with `video/`, then `file`), then calls "
+        "`POST /videos/{id}/complete`. The ticket pins the object key, the size limit and the "
+        "content type. At most 10 unfinished uploads per user (429)."
+    ),
+    response_model=VideoCreatedOut,
+    responses=responses(401, 403, 422, 429),
+)
+async def create_video(data: VideoCreateIn, user: CurrentUser, db: Db) -> VideoCreatedOut:
+    return await service.create_video(db, user, data)
+
+
+@router.post(
+    "/{video_id}/complete",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Finish the upload and queue processing",
+    description=(
+        "Checks that the file exists in storage and fits the limit, then moves the video "
+        "`uploading → queued` and creates the processing job in the same transaction. "
+        "409 `upload_missing` if the file is not there, 409 `invalid_state` if already done."
+    ),
+    response_model=VideoOut,
+    responses=responses(401, 403, 404, 409, 413),
+)
+async def complete_upload(video_id: VideoId, user: CurrentUser, db: Db) -> VideoOut:
+    return await service.complete_upload(db, user, video_id)
+
+
+@router.get(
+    "/{video_id}",
+    summary="Video metadata",
+    description=(
+        "404 for videos the caller may not see (private without access, hidden by moderation, "
+        "not processed yet) — indistinguishable from a missing video. `hls_url` and "
+        "`thumbnail_url` are set only when the caller may play the media. Processing status "
+        "details and moderation state are shown to the owner and staff only."
+    ),
+    response_model=VideoOut,
+    responses=responses(404),
+)
+async def get_video(video_id: VideoId, user: OptionalUser, db: Db) -> VideoOut:
+    return await service.get_video(db, user, video_id)
+
+
+@router.patch(
+    "/{video_id}",
+    summary="Edit title, description or visibility (owner)",
+    response_model=VideoOut,
+    responses=responses(401, 403, 404, 422),
+)
+async def update_video(
+    video_id: VideoId, data: VideoUpdateIn, user: CurrentUser, db: Db
+) -> VideoOut:
+    return await service.update_video(db, user, video_id, data)
+
+
+@router.delete(
+    "/{video_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a video and its media (owner)",
+    responses=responses(401, 403, 404),
+)
+async def delete_video(video_id: VideoId, user: CurrentUser, db: Db) -> Response:
+    await service.delete_video(db, user, video_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{video_id}/access",
+    summary="Channels allowed to watch this private video (owner)",
+    response_model=list[AccessEntryOut],
+    responses=responses(401, 404),
+)
+async def list_access(video_id: VideoId, user: CurrentUser, db: Db) -> list[AccessEntryOut]:
+    return await service.list_access(db, user, video_id)
+
+
+@router.put(
+    "/{video_id}/access/{handle}",
+    summary="Allow a channel to watch this video (owner)",
+    description="Idempotent. Applies while the video is private. Up to 50 channels.",
+    response_model=AccessEntryOut,
+    responses=responses(401, 403, 404, 409, 422),
+)
+async def grant_access(
+    video_id: VideoId, handle: Handle, user: CurrentUser, db: Db
+) -> AccessEntryOut:
+    return await service.grant_access(db, user, video_id, handle)
+
+
+@router.delete(
+    "/{video_id}/access/{handle}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke a channel's access (owner)",
+    description="Takes effect immediately, including for HLS segments (MED-05). Idempotent.",
+    responses=responses(401, 403, 404),
+)
+async def revoke_access(video_id: VideoId, handle: Handle, user: CurrentUser, db: Db) -> Response:
+    await service.revoke_access(db, user, video_id, handle)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

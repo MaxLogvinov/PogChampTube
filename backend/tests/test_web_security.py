@@ -101,4 +101,10 @@ async def test_no_state_changing_get_endpoints(client: httpx.AsyncClient) -> Non
     # AC: SEC-10 — SameSite=Lax relies on GET being safe
     paths = (await client.get("/openapi.json")).json()["paths"]
     get_paths = {p for p, ops in paths.items() if "get" in ops}
-    assert get_paths <= {"/healthz", "/readyz", "/api/v1/auth/me"}
+    assert get_paths <= {
+        "/healthz",
+        "/readyz",
+        "/api/v1/auth/me",
+        "/api/v1/videos/{video_id}",
+        "/api/v1/videos/{video_id}/access",
+    }

@@ -1,0 +1,221 @@
+"""The ONLY place that runs ffprobe/ffmpeg (CLAUDE.md invariant 9, threat model E1–E3).
+
+Every invocation:
+- is an argument list (never a shell string), with an empty environment (no secrets for a
+  compromised decoder to read) and stdin closed;
+- reads input only through `-protocol_whitelist file,pipe` AND `-format_whitelist` of real
+  video containers. The protocol whitelist alone is not enough: `file` must be allowed for
+  the input itself, and an HLS/concat playlist disguised as a video would then read any local
+  file (e.g. /proc/self/environ). The format whitelist rejects such playlists outright;
+- has a hard timeout; on expiry the process is killed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+FORMAT_WHITELIST = "mov,mp4,m4a,3gp,matroska,webm,avi,flv,mpegts,ogg"
+SAFE_INPUT = ["-protocol_whitelist", "file,pipe", "-format_whitelist", FORMAT_WHITELIST]
+PROBE_TIMEOUT_S = 60
+
+
+class ContentError(Exception):
+    """The file itself is unacceptable. Not retried; `user_message` is shown to the owner
+    (never ffmpeg's stderr, paths or other internals — WRK-12)."""
+
+    def __init__(self, user_message: str, detail: str = "") -> None:
+        super().__init__(detail or user_message)
+        self.user_message = user_message
+
+
+NOT_A_VIDEO = "Файл не является поддерживаемым видео"
+
+
+async def run(args: list[str], *, timeout_s: float) -> bytes:
+    """Run a tool safely (argument list, no shell); return stdout.
+    Raises ContentError on failure or timeout."""
+    if args[0] not in {"ffmpeg", "ffprobe"}:  # not an assert: must hold even under -O
+        raise ValueError("only ffmpeg/ffprobe may be run")
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={},
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise ContentError(
+            "Обработка видео заняла слишком много времени", f"{args[0]} timed out"
+        ) from None
+    if proc.returncode != 0:
+        # stderr goes to the log only, truncated; the user gets a generic message.
+        tail = stderr[-2000:].decode(errors="replace")
+        logger.info("%s failed (%s): %s", args[0], proc.returncode, tail)
+        raise ContentError(NOT_A_VIDEO, f"{args[0]} exited with {proc.returncode}")
+    return stdout
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    format_names: frozenset[str]
+    duration_s: float
+    width: int
+    height: int
+    fps: float
+    video_streams: int
+    audio_streams: int
+
+
+def _fps(rate: str | None) -> float:
+    try:
+        return float(Fraction(rate)) if rate and rate != "0/0" else 0.0
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+async def probe(path: Path) -> ProbeResult:
+    out = await run(
+        [
+            "ffprobe", "-v", "error", *SAFE_INPUT,
+            "-print_format", "json", "-show_format", "-show_streams",
+            "-i", str(path),
+        ],
+        timeout_s=PROBE_TIMEOUT_S,
+    )  # fmt: skip
+    try:
+        data = json.loads(out)
+        streams = data.get("streams", [])
+        fmt = data["format"]
+    except (ValueError, KeyError) as exc:
+        raise ContentError(NOT_A_VIDEO, "unparsable ffprobe output") from exc
+    # Cover art in MP4/MKV is a "video" stream too; it is not the video.
+    videos = [
+        s for s in streams
+        if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")
+    ]  # fmt: skip
+    audios = [s for s in streams if s.get("codec_type") == "audio"]
+    if not videos:
+        raise ContentError(NOT_A_VIDEO, "no video stream")
+    v = videos[0]
+    try:
+        duration = float(fmt.get("duration") or v.get("duration") or 0)
+    except ValueError:
+        duration = 0.0
+    return ProbeResult(
+        format_names=frozenset(str(fmt.get("format_name", "")).split(",")),
+        duration_s=duration,
+        width=int(v.get("width") or 0),
+        height=int(v.get("height") or 0),
+        fps=_fps(v.get("avg_frame_rate")) or _fps(v.get("r_frame_rate")),
+        video_streams=len(videos),
+        audio_streams=len(audios),
+    )
+
+
+def validate(p: ProbeResult, *, max_duration_s: int, max_dimension_px: int, max_fps: float) -> None:
+    """Reject files we will not process (WRK-03…WRK-05). Messages are shown to the owner."""
+    if not p.format_names & set(FORMAT_WHITELIST.split(",")):
+        raise ContentError(NOT_A_VIDEO, f"format {sorted(p.format_names)}")
+    if p.video_streams != 1 or p.audio_streams > 1:
+        raise ContentError(
+            "Видео должно содержать одну видеодорожку и не больше одной аудиодорожки"
+        )
+    if p.width <= 0 or p.height <= 0 or p.duration_s <= 0:
+        raise ContentError(NOT_A_VIDEO, "empty or zero-sized video")
+    if p.duration_s > max_duration_s:
+        raise ContentError(f"Видео слишком длинное: максимум {max_duration_s // 60} минут")
+    if max(p.width, p.height) > max_dimension_px:
+        raise ContentError(f"Слишком большое разрешение: максимум {max_dimension_px} px по стороне")
+    if p.fps > max_fps:
+        raise ContentError(f"Слишком высокая частота кадров: максимум {max_fps:g} кадров/с")
+
+
+@dataclass(frozen=True)
+class Variant:
+    name: str  # directory name, also the quality label: "360p", "720p"
+    short_side: int
+    video_kbps: int
+    audio_kbps: int
+
+
+VARIANTS = (Variant("360p", 360, 800, 96), Variant("720p", 720, 2800, 128))
+SEGMENT_S = 6
+
+
+def output_size(width: int, height: int, short_side: int) -> tuple[int, int]:
+    """Scale so the short side is `short_side` (never upscaled), both sides even."""
+    short = min(width, height)
+    target = min(short_side, short)
+    scale = target / short
+    w, h = round(width * scale / 2) * 2, round(height * scale / 2) * 2
+    return max(w, 2), max(h, 2)
+
+
+def variants_for(p: ProbeResult) -> list[Variant]:
+    """360p always (smaller if the source is); 720p only without upscaling (WRK-02)."""
+    short = min(p.width, p.height)
+    return [v for v in VARIANTS if v.short_side == 360 or short >= v.short_side]
+
+
+async def transcode_variant(
+    src: Path,
+    out_dir: Path,
+    p: ProbeResult,
+    v: Variant,
+    *,
+    max_duration_s: int,
+    timeout_s: float,
+) -> tuple[int, int]:
+    out_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - local scratch dir, instant
+    w, h = output_size(p.width, p.height, v.short_side)
+    args = [
+        "ffmpeg", "-nostdin", "-y", "-v", "error", *SAFE_INPUT, "-i", str(src),
+        # Never trust container headers about duration: cap the output too (threat D2).
+        "-t", str(max_duration_s),
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-vf", f"scale={w}:{h}", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high",
+        "-b:v", f"{v.video_kbps}k", "-maxrate", f"{int(v.video_kbps * 1.07)}k",
+        "-bufsize", f"{int(v.video_kbps * 1.5)}k",
+        # Keyframe every segment: clean cuts and quality switching on segment boundaries.
+        "-force_key_frames", f"expr:gte(t,n_forced*{SEGMENT_S})", "-sc_threshold", "0",
+        "-c:a", "aac", "-b:a", f"{v.audio_kbps}k", "-ac", "2", "-ar", "48000",
+        "-f", "hls", "-hls_time", str(SEGMENT_S), "-hls_playlist_type", "vod",
+        "-hls_segment_filename", str(out_dir / "seg_%05d.ts"),
+        str(out_dir / "index.m3u8"),
+    ]  # fmt: skip
+    await run(args, timeout_s=timeout_s)
+    return w, h
+
+
+async def thumbnail(src: Path, dest: Path, at_s: float, *, timeout_s: float = 120) -> None:
+    await run(
+        [
+            "ffmpeg", "-nostdin", "-y", "-v", "error", *SAFE_INPUT,
+            "-ss", f"{at_s:.2f}", "-i", str(src), "-frames:v", "1",
+            "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
+            "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black",
+            "-q:v", "3", str(dest),
+        ],
+        timeout_s=timeout_s,
+    )  # fmt: skip
+
+
+def master_playlist(entries: list[tuple[Variant, int, int]]) -> str:
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3"]
+    for v, w, h in entries:
+        bandwidth = (v.video_kbps + v.audio_kbps) * 1000 * 11 // 10
+        lines.append(f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={w}x{h},NAME="{v.name}"')
+        lines.append(f"{v.name}/index.m3u8")
+    return "\n".join(lines) + "\n"
