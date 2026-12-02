@@ -98,6 +98,24 @@ export const UploadIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const LikeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 21H3V10h5v11Zm1.5 0V9.6l4.7-6.6c.8-.9 2.3-.5 2.5.7l.1.6-.9 4.7H20a2 2 0 0 1 2 2.3l-1.3 7.5A2.5 2.5 0 0 1 18.2 21H9.5Zm1.5-1.5h7.2c.5 0 .9-.3 1-.8l1.3-7.5a.5.5 0 0 0-.5-.6h-6.9l1.1-5.7-3.2 4.6v10Zm-6.5 0h2v-8h-2v8Z" />
+  </Icon>
+);
+
+export const DislikeIcon = (p: IconProps) => (
+  <Icon {...p} style={{ transform: "rotate(180deg)" }}>
+    <path d="M8 21H3V10h5v11Zm1.5 0V9.6l4.7-6.6c.8-.9 2.3-.5 2.5.7l.1.6-.9 4.7H20a2 2 0 0 1 2 2.3l-1.3 7.5A2.5 2.5 0 0 1 18.2 21H9.5Zm1.5-1.5h7.2c.5 0 .9-.3 1-.8l1.3-7.5a.5.5 0 0 0-.5-.6h-6.9l1.1-5.7-3.2 4.6v10Zm-6.5 0h2v-8h-2v8Z" />
+  </Icon>
+);
+
+export const SaveIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 5h12v1.5H3zM3 9h12v1.5H3zM3 13h8v1.5H3zM17.25 13V9.5h1.5V13H22v1.5h-3.25V18h-1.5v-3.5H14V13h3.25Z" />
+  </Icon>
+);
+
 export const BackIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M21 11.25H5.87l5.69-5.69-1.06-1.06L3 12l7.5 7.5 1.06-1.06-5.69-5.69H21v-1.5Z" />

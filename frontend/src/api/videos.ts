@@ -5,6 +5,11 @@ export type Visibility = "public" | "unlisted" | "private";
 export type VideoStatus = "uploading" | "queued" | "processing" | "ready" | "failed";
 
 export interface Video {
+  /** Present on the watch page only. */
+  dislikes_count?: number | null;
+  channel_subscribers: number;
+  viewer_reaction: "like" | "dislike" | null;
+  viewer_subscribed: boolean;
   id: string;
   title: string;
   description: string;
@@ -52,6 +57,7 @@ export const getVideo = (id: string) => api<Video>(`/videos/${id}`);
 export const updateVideo = (id: string, input: Partial<VideoInput>) =>
   api<Video>(`/videos/${id}`, "PATCH", input);
 export const deleteVideo = (id: string) => api<void>(`/videos/${id}`, "DELETE");
+export const recordView = (id: string) => api<void>(`/videos/${id}/view`, "POST");
 
 export interface AccessEntry {
   channel: ChannelBrief;
@@ -73,6 +79,7 @@ export function uploadToStorage(
   file: File,
   onProgress: (fraction: number) => void,
   signal?: AbortSignal,
+  kind: "video" | "image" = "video",
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (file.size > ticket.max_bytes) {
@@ -81,8 +88,11 @@ export function uploadToStorage(
     }
     const form = new FormData();
     for (const [k, v] of Object.entries(ticket.fields)) form.append(k, v);
-    // The policy requires a video/* content type; the worker checks the real format.
-    form.append("Content-Type", file.type.startsWith("video/") ? file.type : "video/octet-stream");
+    // The policy requires video/* (or image/*); the worker checks the real format.
+    form.append(
+      "Content-Type",
+      file.type.startsWith(`${kind}/`) ? file.type : `${kind}/octet-stream`,
+    );
     form.append("file", file); // must be the last field
 
     const xhr = new XMLHttpRequest();

@@ -1,12 +1,16 @@
 import { Route, Routes } from "react-router";
 
 import { Layout } from "./components/layout/Layout";
+import { ChannelPage } from "./pages/ChannelPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
+import { PlaylistPage } from "./pages/PlaylistPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { SearchPage } from "./pages/SearchPage";
 import { UploadPage } from "./pages/UploadPage";
 import { WatchPage } from "./pages/WatchPage";
 import { ComingSoonPage, NotFoundPage } from "./pages/StatusPages";
+import { StudioPage } from "./pages/StudioPage";
 
 export function App() {
   return (
@@ -17,9 +21,12 @@ export function App() {
         <Route path="register" element={<RegisterPage />} />
         <Route path="upload" element={<UploadPage />} />
         <Route path="watch" element={<WatchPage />} />
-        <Route path="studio" element={<ComingSoonPage title="Мои видео" />} />
-        <Route path="results" element={<ComingSoonPage title="Поиск" />} />
+        <Route path="studio" element={<StudioPage />} />
+        <Route path="results" element={<SearchPage />} />
+        <Route path="playlist" element={<PlaylistPage />} />
         <Route path="feed/:section" element={<ComingSoonPage title="Раздел в разработке" />} />
+        {/* /@handle — the page itself checks the "@" prefix and the handle format */}
+        <Route path=":handle" element={<ChannelPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

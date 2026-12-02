@@ -1,12 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { ApiError } from "../api/client";
-import { getVideo, type Video, videoKeys } from "../api/videos";
+import { getPlaylist, getRecommendations } from "../api/social";
+import { getVideo, recordView, type Video, videoKeys } from "../api/videos";
 import { Player } from "../components/player/Player";
+import { Comments } from "../components/social/Comments";
+import { SubscribeButton } from "../components/social/SubscribeButton";
+import { VideoActions } from "../components/social/VideoActions";
+import { CompactVideoCard, watchUrl } from "../components/video/VideoCard";
 import { Avatar } from "../components/ui/Avatar";
-import { formatDate, formatViews, timeAgo } from "../lib/format";
+import { formatCount, formatDate, formatViews, plural, timeAgo } from "../lib/format";
 import { NotFoundPage } from "./StatusPages";
 import styles from "./WatchPage.module.css";
 
@@ -15,6 +20,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function WatchPage() {
   const [params] = useSearchParams();
   const id = params.get("v") ?? "";
+  const rawList = params.get("list");
+  const list = rawList && UUID_RE.test(rawList) ? rawList : null;
   const valid = UUID_RE.test(id);
   const query = useQuery({
     queryKey: videoKeys.one(id),
@@ -36,44 +43,138 @@ export function WatchPage() {
     return <div className={styles.page}>Не удалось загрузить видео. Обновите страницу.</div>;
   }
   // key: a different video starts with fresh player/description state.
-  return <Watch key={query.data.id} video={query.data} />;
+  return <Watch key={query.data.id} video={query.data} list={list} />;
 }
 
-function Watch({ video }: { video: Video }) {
+function Watch({ video, list }: { video: Video; list: string | null }) {
+  const viewedRef = useRef(false);
+  const [subscribers, setSubscribers] = useState(video.channel_subscribers);
+  const onPlaybackStart = () => {
+    if (viewedRef.current) return;
+    viewedRef.current = true; // count once per page view; the API dedupes per day (SOC-09)
+    void recordView(video.id).catch(() => undefined);
+  };
+
   return (
     <div className={styles.page}>
       <div className={styles.primary}>
         {video.hls_url ? (
-          <Player src={video.hls_url} poster={video.thumbnail_url} title={video.title} />
+          <Player
+            src={video.hls_url}
+            poster={video.thumbnail_url}
+            title={video.title}
+            onPlaybackStart={onPlaybackStart}
+          />
         ) : (
           <OwnerStatus video={video} />
         )}
         <h1 className={styles.title}>{video.title}</h1>
-        <div className={styles.owner}>
-          <Avatar
-            title={video.channel.title}
-            seed={video.channel.id}
-            src={video.channel.avatar_url}
-            size={40}
-          />
-          <div className={styles.channel}>
-            <span className={styles.channelTitle}>{video.channel.title}</span>
-            <span className={styles.channelHandle}>@{video.channel.handle}</span>
-          </div>
-          {video.can_edit && (
-            <Link to="/upload" className={styles.chip}>
-              Загрузить ещё
+        <div className={styles.actionsRow}>
+          <div className={styles.owner}>
+            <Link to={`/@${video.channel.handle}`} aria-label={video.channel.title}>
+              <Avatar
+                title={video.channel.title}
+                seed={video.channel.id}
+                src={video.channel.avatar_url}
+                size={40}
+              />
             </Link>
-          )}
+            <div className={styles.channel}>
+              <Link to={`/@${video.channel.handle}`} className={styles.channelTitle}>
+                {video.channel.title}
+              </Link>
+              <span className={styles.channelHandle}>{formatSubscribers(subscribers)}</span>
+            </div>
+            <SubscribeButton
+              handle={video.channel.handle}
+              channelId={video.channel.id}
+              subscribed={video.viewer_subscribed}
+              onChange={(_, count) => setSubscribers(count)}
+            />
+            {video.can_edit && (
+              <Link to="/studio" className={styles.chip}>
+                Изменить видео
+              </Link>
+            )}
+          </div>
+          <div className={styles.actions}>
+            <VideoActions video={video} />
+          </div>
         </div>
         <Description video={video} />
+        {video.status === "ready" && <Comments videoId={video.id} count={video.comments_count} />}
       </div>
       <aside className={styles.secondary} aria-label="Рекомендации">
-        <p className={styles.muted}>Рекомендации появятся вместе с лентой (этап 5).</p>
+        {list && <PlaylistPanel listId={list} currentId={video.id} />}
+        <Recommendations videoId={video.id} />
       </aside>
     </div>
   );
 }
+
+function PlaylistPanel({ listId, currentId }: { listId: string; currentId: string }) {
+  const navigate = useNavigate();
+  const playlist = useQuery({
+    queryKey: ["playlist", listId],
+    queryFn: () => getPlaylist(listId),
+    retry: false,
+  });
+  const items = playlist.data?.items ?? [];
+  const index = items.findIndex((v) => v.id === currentId);
+  const next = index >= 0 ? items[index + 1] : undefined;
+  if (!playlist.data) return null;
+  return (
+    <div className={styles.playlistPanel}>
+      <div className={styles.playlistHead}>
+        <Link to={`/playlist?list=${listId}`} className={styles.channelTitle}>
+          {playlist.data.title}
+        </Link>
+        <span className={styles.channelHandle}>
+          {playlist.data.channel.title} · {index + 1}/{items.length}
+        </span>
+        {next && (
+          <button
+            type="button"
+            className={styles.chip}
+            onClick={() => navigate(watchUrl(next.id, listId))}
+          >
+            Следующее видео
+          </button>
+        )}
+      </div>
+      <div className={styles.playlistItems}>
+        {items.map((v, i) => (
+          <CompactVideoCard
+            key={v.id}
+            video={v}
+            list={listId}
+            index={i + 1}
+            active={v.id === currentId}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Recommendations({ videoId }: { videoId: string }) {
+  const recs = useQuery({
+    queryKey: ["recommendations", videoId],
+    queryFn: () => getRecommendations(videoId),
+  });
+  if (recs.isPending) return null;
+  if (!recs.data?.length) return <p className={styles.muted}>Других видео пока нет.</p>;
+  return (
+    <div className={styles.recommendations}>
+      {recs.data.map((v) => (
+        <CompactVideoCard key={v.id} video={v} />
+      ))}
+    </div>
+  );
+}
+
+const formatSubscribers = (n: number) =>
+  `${formatCount(n)} ${plural(n, "подписчик", "подписчика", "подписчиков")}`;
 
 function OwnerStatus({ video }: { video: Video }) {
   const text =
