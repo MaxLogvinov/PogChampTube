@@ -39,7 +39,7 @@
 |---|---|---|
 | SEC-01 | Ответы `/`, `/api/*` и `/media/*` содержат CSP `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`. У `/docs` своя CSP (локальные ассеты swagger-ui + хэш inline-скрипта), Swagger работает | DEP |
 | SEC-02 | `<script>alert(1)</script>` и `<img src=x onerror=…>` в title, description, комментарии, названии канала и плейлиста отображаются как текст и не исполняются | E2E |
-| SEC-03 | Во фронте нет вставки сырого HTML и `eval`: ESLint-правила `react/no-danger` и `no-eval` настроены как ошибка, линт чистый | UI |
+| SEC-03 | Во фронте нет вставки сырого HTML и `eval`: ESLint-правила `@eslint-react/dom-no-dangerously-set-innerhtml` и `no-eval` настроены как ошибка, линт чистый | UI |
 | SEC-04 | На `/`, `/api/*` и `/media/*` есть заголовки `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (камера, микрофон, геолокация запрещены) | DEP |
 | SEC-05 | Изменяющий запрос без `X-Requested-With: XMLHttpRequest` получает 403 `csrf_failed`, даже с валидной сессией | API |
 | SEC-06 | Изменяющий запрос с `Origin`, отличным от `PUBLIC_ORIGIN`, получает 403 `csrf_failed`. Без `Origin` и `Referer` — тоже 403 | API |

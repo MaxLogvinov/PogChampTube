@@ -1,0 +1,11 @@
+# Build context of the nginx image is the repo root (it builds the frontend).
+# Send only what the Dockerfile needs; never secrets.
+*
+!infra/nginx/
+!frontend/
+frontend/node_modules
+frontend/dist
+frontend/coverage
+infra/nginx/certs
+**/.env
+**/.env.*

@@ -87,6 +87,14 @@ expect_status "GET /upload/raw/ is refused" 403 "$BASE/upload/raw/"
 expect_status "PUT /upload/raw/ is refused" 403 "$BASE/upload/raw/" -X PUT
 expect_status "listing other upload paths is closed" 404 "$BASE/upload/media/"
 
+echo "Login rate limit (AUTH-08) — runs last: it uses up this IP's login budget for a minute"
+codes=""
+for _ in $(seq 1 15); do
+    codes="$codes $("${CURL[@]}" -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/auth/login"         -H 'Content-Type: application/json' -d '{}')"
+done
+if printf '%s' "$codes" | grep -q 429; then pass "login is rate limited"; else fail "login is rate limited" "codes:$codes"; fi
+expect_status "/auth/me is not under the login limit" 401 "$BASE/api/v1/auth/me"
+
 if [ "$FAILED" -ne 0 ]; then
     echo "Smoke test FAILED"
     exit 1

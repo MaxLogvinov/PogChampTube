@@ -2,6 +2,10 @@
 
 from fastapi import FastAPI
 
+from app.core.config import get_settings
+from app.core.csrf import CSRFMiddleware
+from app.core.errors import install_error_handlers
+from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
 from app.modules.media_auth.router import router as media_auth_router
 
@@ -10,14 +14,22 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="PogChampTube API",
         version="0.1.0",
-        description="YouTube-like video hosting. Interactive docs are served by nginx at /docs.",
+        description=(
+            "YouTube-like video hosting.\n\n"
+            "Authentication: `pct_session` cookie. Every state-changing request must send "
+            "`X-Requested-With: XMLHttpRequest` and come from the site's origin (CSRF).\n\n"
+            'Errors: `{"error": {"code": "...", "message": "..."}}`.'
+        ),
         # Swagger UI is served as static files by nginx (strict CSP, no CDN, no inline scripts).
         docs_url=None,
         redoc_url=None,
         openapi_url="/openapi.json",
     )
+    install_error_handlers(app)
+    app.add_middleware(CSRFMiddleware, allowed_origin=get_settings().public_origin)
     app.include_router(health_router)
     app.include_router(media_auth_router)
+    app.include_router(auth_router)
     return app
 
 

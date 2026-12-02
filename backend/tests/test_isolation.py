@@ -74,3 +74,40 @@ def test_buckets_are_not_readable_anonymously() -> None:
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen("http://garage:3900/media/", timeout=5)
     assert exc.value.code == 403
+
+
+WORKER_DENIED = [
+    "INSERT INTO sessions (id, user_id, token_hash, expires_at, last_seen_at) "
+    "VALUES (gen_random_uuid(), gen_random_uuid(), decode('00', 'hex'), now(), now())",
+    "UPDATE users SET role = 'admin'",
+    "SELECT password_hash FROM users",
+    "UPDATE channels SET title = 'x'",
+    "UPDATE sessions SET expires_at = now()",
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("statement", WORKER_DENIED)
+async def test_worker_role_cannot_touch_auth_data(statement: str) -> None:
+    # AC: DEP-08 — an RCE in the worker must not be able to mint sessions or change roles
+    engine = create_async_engine(os.environ["WORKER_DATABASE_URL"])
+    try:
+        async with engine.connect() as conn:
+            with pytest.raises(ProgrammingError, match="permission denied"):
+                await conn.execute(text(statement))
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_worker_role_has_its_granted_rights() -> None:
+    # AC: DEP-08 — exactly the grants from docs/database.md
+    engine = create_async_engine(os.environ["WORKER_DATABASE_URL"])
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("UPDATE channels SET avatar_key = avatar_key WHERE false"))
+            await conn.execute(
+                text("DELETE FROM sessions WHERE expires_at < now() - interval '1 year'")
+            )
+    finally:
+        await engine.dispose()

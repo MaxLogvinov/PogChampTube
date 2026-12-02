@@ -47,7 +47,7 @@ docs/                    plan, adr, architecture, database, security
 - Пароли — только Argon2id. Сессии — httpOnly + Secure + SameSite=Lax cookie, в БД хранится только хэш токена.
 - Изменяющие запросы проходят CSRF-проверку (Origin + `X-Requested-With`).
 - SQL — только через ORM или bound-параметры, без f-строк.
-- Frontend: без вставки сырого HTML (правило `react/no-danger`), без `eval`, без inline-скриптов (строгая CSP).
+- Frontend: без вставки сырого HTML (ESLint-правило `@eslint-react/dom-no-dangerously-set-innerhtml`), без `eval`, без inline-скриптов (строгая CSP).
 - Новая зависимость — только популярная и поддерживаемая, версия фиксируется в lock-файле. Сообщить инженеру, зачем она нужна.
 
 ## Definition of Done для задачи
@@ -72,6 +72,7 @@ docker compose up -d --build --wait nginx api worker   # пересобрать 
 docker compose --profile test run --rm --build tests   # тесты бэкенда (реальные Postgres и Garage)
 docker compose --profile test run --rm --no-deps tests sh -c "ruff check . && ruff format --check . && mypy app scripts tests"
 infra/scripts/smoke.sh https://127.0.0.1      # smoke инфраструктуры через nginx
-cd frontend && npm run lint && npm run typecheck && npm test
+# фронт: node_modules ставятся в Linux-контейнере (npm 11), проверки там же
+docker run --rm -v "$PWD/frontend:/app" -w /app node:24.22.2-alpine sh -c "npm ci && npm run lint && npm run typecheck && npm test"
 ```
-Шаблон `.env` — `.env.example` (без значений). Сам `.env` и его копии (`.env.bak`, `.env.local`, …) агенту читать запрещено.
+Тесты бэкенда работают только с базой `pogchamptube_test`, её создаёт init-скрипт Postgres на пустом томе. На стенде, развёрнутом до этапа 3, базу нужно создать один раз вручную (SQL — в `infra/postgres/init-roles.sh`). Шаблон `.env` — `.env.example` (без значений). Сам `.env` и его копии (`.env.bak`, `.env.local`, …) агенту читать запрещено.

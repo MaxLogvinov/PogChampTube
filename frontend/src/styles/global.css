@@ -1,0 +1,106 @@
+/* Design tokens. Layout and proportions follow YouTube's desktop web UI;
+   the brand colour and logo are our own (no YouTube trademarks). */
+:root {
+  --font: Roboto, "Segoe UI", Arial, system-ui, sans-serif;
+  --header-h: 56px;
+  --sidebar-w: 240px;
+  --sidebar-mini-w: 72px;
+  --radius: 12px;
+  --radius-pill: 40px;
+
+  --bg: #ffffff;
+  --bg-raised: #ffffff;
+  --bg-elevated: #ffffff;
+  --text: #0f0f0f;
+  --text-secondary: #606060;
+  --hover: rgba(0, 0, 0, 0.05);
+  --active: rgba(0, 0, 0, 0.1);
+  --chip: rgba(0, 0, 0, 0.05);
+  --border: #e5e5e5;
+  --input-border: #c6c6c6;
+  --search-btn: #f8f8f8;
+  --brand: #7b2ff7;
+  --brand-2: #f72585;
+  --link: #065fd4;
+  --link-bg-hover: #def1ff;
+  --danger: #cc0000;
+  --focus: #1c62b9;
+  --skeleton: #e9e9e9;
+  --shadow: 0 4px 32px rgba(0, 0, 0, 0.1);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0f0f0f;
+  --bg-raised: #212121;
+  --bg-elevated: #282828;
+  --text: #f1f1f1;
+  --text-secondary: #aaaaaa;
+  --hover: rgba(255, 255, 255, 0.1);
+  --active: rgba(255, 255, 255, 0.2);
+  --chip: rgba(255, 255, 255, 0.1);
+  --border: #3f3f3f;
+  --input-border: #303030;
+  --search-btn: #222222;
+  --link: #3ea6ff;
+  --link-bg-hover: #263850;
+  --danger: #ff4e45;
+  --focus: #3ea6ff;
+  --skeleton: #272727;
+  --shadow: 0 4px 32px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

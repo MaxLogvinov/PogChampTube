@@ -1,0 +1,99 @@
+/* Inline SVG icons (24x24, currentColor). Bundled locally: no icon font, no CDN (strict CSP).
+   Paths are simple geometric shapes drawn for this project. */
+import type { SVGProps } from "react";
+
+type IconProps = SVGProps<SVGSVGElement>;
+
+function Icon({ children, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={24}
+      height={24}
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      {children}
+    </svg>
+  );
+}
+
+export const MenuIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 6h18v1.5H3zM3 11.25h18v1.5H3zM3 16.5h18V18H3z" />
+  </Icon>
+);
+
+export const SearchIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10 3.5a6.5 6.5 0 0 1 5.18 10.43l5.45 5.45-1.06 1.06-5.45-5.45A6.5 6.5 0 1 1 10 3.5Zm0 1.5a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z" />
+  </Icon>
+);
+
+export const HomeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3 3 10.2V21h6.5v-6h5v6H21V10.2L12 3Zm7.5 16.5h-3.5v-6h-8v6H4.5v-8.57L12 4.9l7.5 6.03v8.57Z" />
+  </Icon>
+);
+
+export const SubscriptionsIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6 2.5h12V4H6zM4 5.75h16v1.5H4zM3 9h18v12H3V9Zm1.5 1.5v9h15v-9h-15Zm5.5 1.75 5 3.25-5 3.25v-6.5Z" />
+  </Icon>
+);
+
+export const HistoryIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3a9 9 0 1 1-8.95 10h1.51A7.5 7.5 0 1 0 6.7 6.7L9 9H3V3l2.64 2.64A8.97 8.97 0 0 1 12 3Zm-.75 4.5h1.5v4.19l3.28 3.28-1.06 1.06-3.72-3.72V7.5Z" />
+  </Icon>
+);
+
+export const PlaylistIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 5h13v1.5H3zM3 9.5h13V11H3zM3 14h8v1.5H3zM14 13v7l6-3.5L14 13Z" />
+  </Icon>
+);
+
+export const MyVideosIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 5h18v14H3V5Zm1.5 1.5v11h15v-11h-15Zm5.5 2 5.5 3.5-5.5 3.5v-7Z" />
+  </Icon>
+);
+
+export const CreateIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M11.25 5h1.5v6.25H19v1.5h-6.25V19h-1.5v-6.25H5v-1.5h6.25V5Z" />
+  </Icon>
+);
+
+export const UserIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 1.5a8.5 8.5 0 0 0-6.56 13.9C6.97 15.6 9.33 14.5 12 14.5s5.03 1.1 6.56 2.9A8.5 8.5 0 0 0 12 3.5Zm0 2.5a3.75 3.75 0 1 1 0 7.5A3.75 3.75 0 0 1 12 6Zm0 1.5a2.25 2.25 0 1 0 0 4.5 2.25 2.25 0 0 0 0-4.5Z" />
+  </Icon>
+);
+
+export const LogoutIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 3h9v1.5H5.5v15H13V21H4V3Zm12.47 4.97L20.5 12l-4.03 4.03-1.06-1.06 2.22-2.22H9v-1.5h8.63l-2.22-2.22 1.06-1.06Z" />
+  </Icon>
+);
+
+export const ThemeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 1.5v15a7.5 7.5 0 0 1 0-15Z" />
+  </Icon>
+);
+
+export const BackIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M21 11.25H5.87l5.69-5.69-1.06-1.06L3 12l7.5 7.5 1.06-1.06-5.69-5.69H21v-1.5Z" />
+  </Icon>
+);
+
+export const CheckIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m9.5 16.2-4.2-4.2-1.06 1.06 5.26 5.26L20.76 7.06 19.7 6 9.5 16.2Z" />
+  </Icon>
+);
