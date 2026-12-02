@@ -1,0 +1,142 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--skeleton);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s;
+}
+
+.card:hover .thumb img {
+  transform: scale(1.02);
+}
+
+.noThumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.duration {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.details {
+  display: flex;
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.avatar {
+  flex: none;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title,
+.compactTitle {
+  display: -webkit-box;
+  margin: 0 0 4px;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.compactTitle {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.meta {
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+a.meta:hover {
+  color: var(--text);
+}
+
+.compact {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.compact .thumb {
+  flex: none;
+  width: 168px;
+  border-radius: 8px;
+}
+
+.compact .meta {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.active {
+  background: var(--chip);
+  border-radius: 8px;
+}
+
+.index {
+  flex: none;
+  width: 24px;
+  align-self: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.skeleton {
+  background: var(--skeleton);
+  border-radius: 8px;
+}
+
+.skeletonAvatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.skeletonLine {
+  width: 90%;
+  height: 20px;
+  margin-bottom: 8px;
+}
+
+.skeletonShort {
+  width: 60%;
+  height: 16px;
+}

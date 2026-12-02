@@ -30,6 +30,11 @@ CONTENT_TYPES = {
 }
 
 
+def media_url(key: str | None) -> str | None:
+    """Public URL of a media object; nginx authorises it per request (ADR-0008)."""
+    return f"/media/{key}" if key else None
+
+
 @lru_cache
 def get_s3_client() -> Any:
     s = get_settings()

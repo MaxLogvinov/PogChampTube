@@ -58,7 +58,7 @@ describe("login page", () => {
     await user.type(screen.getByLabelText("Пароль"), "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Войти" }));
 
-    await screen.findByRole("heading", { name: "Мои видео" });
+    await screen.findByRole("heading", { name: "Контент на канале" });
     const login = calls.find((c) => c.url.endsWith("/auth/login"))!;
     expect(login.init.method).toBe("POST");
     expect((login.init.headers as Record<string, string>)["X-Requested-With"]).toBe(

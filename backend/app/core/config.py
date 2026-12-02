@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     s3_bucket_raw: str = "raw"
     s3_bucket_media: str = "media"
 
+    # HMAC key for view de-duplication (video_views.viewer_key).
+    view_key_secret: SecretStr = SecretStr("")
+
     # Upload and processing limits (docs/plan.md, ADR-0007).
     max_upload_bytes: int = 2 * 1024**3
     upload_policy_ttl_s: int = 3600

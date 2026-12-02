@@ -1,5 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import type { ComponentType, SVGProps } from "react";
 import { NavLink } from "react-router";
+
+import { getMySubscriptions } from "../../api/social";
+import { Avatar } from "../ui/Avatar";
 
 import { useMe } from "../../hooks/useAuth";
 import { HistoryIcon, HomeIcon, MyVideosIcon, PlaylistIcon, SubscriptionsIcon } from "../ui/icons";
@@ -19,7 +23,7 @@ const MAIN: Item[] = [
 
 const YOU: Item[] = [
   { to: "/studio", label: "Мои видео", icon: MyVideosIcon, auth: true },
-  { to: "/feed/playlists", label: "Плейлисты", icon: PlaylistIcon, auth: true },
+  { to: "PLAYLISTS", label: "Плейлисты", icon: PlaylistIcon, auth: true },
   { to: "/feed/history", label: "История", icon: HistoryIcon, auth: true },
 ];
 
@@ -30,12 +34,18 @@ interface Props {
 
 export function Sidebar({ mode, onNavigate }: Props) {
   const { data: me } = useMe();
+  const subs = useQuery({
+    queryKey: ["subscriptions"],
+    queryFn: getMySubscriptions,
+    enabled: Boolean(me) && mode === "full",
+  });
   if (mode === "hidden") return null;
 
   const link = (item: Item) => (
     <NavLink
       key={item.to}
-      to={item.to}
+      // "Плейлисты" opens the playlists tab of my own channel.
+      to={item.to === "PLAYLISTS" && me ? `/@${me.channel.handle}?tab=playlists` : item.to}
       end
       onClick={onNavigate}
       className={({ isActive }) => `${styles.item} ${isActive ? styles.active : ""}`}
@@ -62,7 +72,24 @@ export function Sidebar({ mode, onNavigate }: Props) {
           <div className={styles.heading}>Вы</div>
           {YOU.map(link)}
         </div>
-      ) : (
+      ) : null}
+      {me && subs.data && subs.data.length > 0 ? (
+        <div className={styles.section}>
+          <div className={styles.heading}>Подписки</div>
+          {subs.data.map((c) => (
+            <NavLink
+              key={c.id}
+              to={`/@${c.handle}`}
+              onClick={onNavigate}
+              className={({ isActive }) => `${styles.item} ${isActive ? styles.active : ""}`}
+            >
+              <Avatar title={c.title} seed={c.id} src={c.avatar_url} size={24} />
+              <span className={styles.label}>{c.title}</span>
+            </NavLink>
+          ))}
+        </div>
+      ) : null}
+      {!me && (
         <div className={`${styles.section} ${styles.hint}`}>
           Войдите, чтобы ставить отметки «Нравится», писать комментарии и подписываться.
         </div>

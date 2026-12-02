@@ -1,13 +1,19 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
+
+import { getFeed } from "../api/social";
+import { VideoGrid } from "../components/video/VideoGrid";
 import styles from "./Page.module.css";
 
-/** Home feed. Videos arrive in stage 5; until then an empty state like YouTube's. */
 export function HomePage() {
+  const query = useInfiniteQuery({
+    queryKey: ["feed"],
+    queryFn: ({ pageParam }) => getFeed(pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+  });
   return (
-    <div className={styles.empty}>
-      <h1 className={styles.emptyTitle}>Здесь пока нет видео</h1>
-      <p className={styles.emptyText}>
-        Загрузка и просмотр видео появятся на следующих этапах. Уже можно создать аккаунт и войти.
-      </p>
+    <div className={styles.content}>
+      <VideoGrid query={query} empty="Здесь пока нет видео. Загрузите первое!" />
     </div>
   );
 }

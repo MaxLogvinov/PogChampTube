@@ -18,8 +18,9 @@ from app.core.security import (
     verify_password,
 )
 from app.modules.auth.models import Session
-from app.modules.auth.schemas import ChannelBrief, MeOut, RegisterIn
+from app.modules.auth.schemas import MeOut, RegisterIn
 from app.modules.users.models import Channel, User
+from app.modules.videos.presenters import channel_brief
 
 LOCKOUT_THRESHOLD = 10  # consecutive failures (AUTH-07)
 LOCKOUT_DURATION = timedelta(minutes=15)
@@ -55,13 +56,7 @@ class ClientInfo:
 
 
 def to_me(user: User) -> MeOut:
-    ch = user.channel
-    return MeOut(
-        id=user.id,
-        email=user.email,
-        role=user.role,
-        channel=ChannelBrief(id=ch.id, handle=ch.handle, title=ch.title, avatar_url=None),
-    )
+    return MeOut(id=user.id, email=user.email, role=user.role, channel=channel_brief(user.channel))
 
 
 async def _create_session(db: AsyncSession, user_id: uuid.UUID, client: ClientInfo) -> str:

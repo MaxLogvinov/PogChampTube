@@ -2,9 +2,20 @@
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, CreatedAtMixin, TimestampMixin
@@ -57,6 +68,16 @@ class Video(TimestampMixin, Base):
             ),
         ),
         Index("ix_videos_channel", "channel_id", text("created_at DESC"), text("id DESC")),
+        # Channel tab and same-channel recommendations: listed videos by publication date.
+        Index(
+            "ix_videos_channel_listed",
+            "channel_id",
+            text("published_at DESC"),
+            text("id DESC"),
+            postgresql_where=text(
+                "status = 'ready' AND visibility = 'public' AND moderation_state = 'ok'"
+            ),
+        ),
         Index(
             "ix_videos_title_trgm",
             text("lower(title) gin_trgm_ops"),
@@ -115,3 +136,15 @@ class VideoAccess(CreatedAtMixin, Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+
+
+class VideoView(Base):
+    """One counted view per viewer per day (SOC-09). The viewer key is an HMAC, never an IP."""
+
+    __tablename__ = "video_views"
+
+    video_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True
+    )
+    viewer_key: Mapped[bytes] = mapped_column(LargeBinary(32), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True, index=True)

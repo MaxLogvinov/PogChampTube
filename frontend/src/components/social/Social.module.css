@@ -1,0 +1,220 @@
+.subscribe,
+.subscribed,
+.pill,
+.pillGroup button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.subscribe {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.subscribed,
+.pill,
+.pillGroup button {
+  background: var(--chip);
+}
+
+.subscribed:hover,
+.pill:hover,
+.pillGroup button:hover {
+  background: var(--active);
+}
+
+.pillGroup {
+  display: inline-flex;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+}
+
+.pillGroup button {
+  border-radius: 0;
+}
+
+.pillGroup button + button {
+  border-left: 1px solid var(--border);
+}
+
+.pillGroup button[aria-pressed="true"],
+.pill[aria-pressed="true"] {
+  background: var(--active);
+}
+
+/* Comments */
+.comments {
+  margin-top: 24px;
+}
+
+.commentsHeader {
+  margin: 0 0 24px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.form {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 32px;
+}
+
+.formBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.textarea {
+  width: 100%;
+  min-height: 24px;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  resize: vertical;
+}
+
+.textarea:focus {
+  outline: none;
+  border-bottom: 2px solid var(--text);
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.primary {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--link);
+  color: #fff;
+  font-weight: 500;
+}
+
+.primary:disabled {
+  background: var(--chip);
+  color: var(--text-secondary);
+}
+
+.ghost {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-weight: 500;
+}
+
+.ghost:hover {
+  background: var(--hover);
+}
+
+.comment {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.commentBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.commentHead {
+  display: flex;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.commentAuthor {
+  font-weight: 500;
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.commentText {
+  margin: 2px 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.deleted {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.linkButton {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--link);
+  font-weight: 500;
+}
+
+.linkButton:hover {
+  background: var(--link-bg-hover);
+}
+
+.replies {
+  margin-top: 8px;
+}
+
+/* Dialog */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.dialog {
+  width: 100%;
+  max-width: 420px;
+  max-height: 90vh;
+  overflow: auto;
+  padding: 20px 24px;
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+}
+
+.dialogTitle {
+  margin: 0 0 16px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: transparent;
+}

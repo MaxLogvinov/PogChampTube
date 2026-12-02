@@ -214,6 +214,13 @@ function AccountMenu() {
             <div>
               <div className={styles.accountTitle}>{me.channel.title}</div>
               <div className={styles.accountHandle}>@{me.channel.handle}</div>
+              <Link
+                to={`/@${me.channel.handle}`}
+                className={styles.accountLink}
+                onClick={() => setOpen(false)}
+              >
+                Перейти на канал
+              </Link>
             </div>
           </div>
           <hr className={styles.menuDivider} />

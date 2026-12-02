@@ -220,6 +220,7 @@ services:
       S3_WORKER_KEY_ID: ${S3_WORKER_KEY_ID}
       S3_WORKER_SECRET: ${S3_WORKER_SECRET}
       WORKER_SCRATCH_DIR: /tmp/work
+      VIEW_KEY_SECRET: ${VIEW_KEY_SECRET}
     depends_on:
       migrate:
         condition: service_completed_successfully
