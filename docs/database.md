@@ -266,7 +266,7 @@ PK `(subscriber_id, channel_id)`, FK → users / channels ON DELETE CASCADE, `CH
 
 ### playlists / playlist_items
 - `playlists`: id PK, `channel_id` FK CASCADE, `title` 1–150, `description` ≤ 1000, `visibility` (`public`, `unlisted`, `private`), `created_at`, `updated_at`.
-- `playlist_items`: PK `(playlist_id, video_id)` (видео в плейлисте один раз), `position integer NOT NULL`, `added_at`. Индекс `(playlist_id, position)`. Порядок: `position, added_at`. Видео, невидимые текущему зрителю, отфильтровываются при выдаче предикатом `viewable_videos_clause(viewer)` ([ADR-0011](adr/0011-centralized-policies-404.md)).
+- `playlist_items`: PK `(playlist_id, video_id)` (видео в плейлисте один раз), `position integer NOT NULL`, `added_at`. Индекс `(playlist_id, position)`. Порядок: `position, added_at`. Видео, невидимые текущему зрителю, отфильтровываются при выдаче предикатом `playlist_items_clause(viewer, владелец плейлиста)`: это `viewable_videos_clause` плюс правило «unlisted — только видео владельца плейлиста», проверяемое при каждом чтении ([ADR-0011](adr/0011-centralized-policies-404.md)). Карточки плейлистов считаются двумя агрегатными запросами на любое число плейлистов. `PUT /playlists/{id}/order` принимает ровно текущий набор видео (≤ 500) и выполняется одним `UPDATE … FROM (VALUES …)`.
 
 ### reports
 | Колонка | Тип | Ограничения |
@@ -302,11 +302,11 @@ id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `rest
 Индекс захвата: `(run_after) WHERE status IN ('queued', 'running')`. Захват берёт только задачи с `attempts < max_attempts`. Лимиты на пользователя: не больше 10 черновиков `uploading` за 24 ч и не больше 3 видео `queued`/`processing` одновременно — один аккаунт не может занять worker. Проверки лимитов сериализуются блокировкой строки канала (`SELECT … FOR UPDATE`). Зависшую задачу, которая исчерпала попытки (например, файл, на котором worker падает по OOM), уборка переводит в `failed` вместе с видео. Иначе такая «ядовитая» задача крутилась бы вечно.
 
 ### video_views
-PK `(video_id, viewer_key, day)`, `video_id` FK CASCADE. `viewer_key bytea` = `HMAC-SHA256(secret, "u:" ‖ user_id)` для вошедшего или `HMAC-SHA256(secret, "a:" ‖ ip ‖ user_agent ‖ day)` для анонима (IP в открытом виде не хранится). `INSERT … ON CONFLICT DO NOTHING`, и `views_count + 1` только если строка вставлена: один просмотр на зрителя в сутки. Строки старше 30 дней удаляет уборка.
+PK `(video_id, viewer_key, day)`, `video_id` FK CASCADE. `viewer_key bytea` = `HMAC-SHA256(secret, "u:" ‖ user_id)` для вошедшего или `HMAC-SHA256(secret, "a:" ‖ ip ‖ day)` для анонима (IP в открытом виде не хранится). User-Agent в ключ не входит: его контролирует клиент, и смена UA накручивала бы просмотры. Ключ `VIEW_KEY_SECRET` обязателен (≥ 32 символов), без него просмотр не засчитывается. `INSERT … ON CONFLICT DO NOTHING`, и `views_count + 1` только если строка вставлена: один просмотр на зрителя в сутки. Строки старше 30 дней удаляет уборка.
 
 ### image_uploads
 Нужна, чтобы `complete` картинки принимал только ключ, который сервер выдал этому пользователю для этой цели.
-id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `video_id uuid NULL` FK → videos.id ON DELETE CASCADE, `raw_key text NOT NULL`, `status` (`pending`, `processing`, `done`, `failed`), `created_at`.
+id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `video_id uuid NULL` FK → videos.id ON DELETE CASCADE, `raw_key text NOT NULL` (`img-<uuid hex>` в бакете `raw`), `status` (`pending`, `processing`, `done`, `failed`), `failure_reason text NULL`, `created_at`.
 `CHECK ((purpose = 'thumbnail') = (video_id IS NOT NULL))`. При выдаче политики на превью сервис проверяет `can_edit_video(user, video)`.
 
 ## Роли и права в Postgres
@@ -317,7 +317,7 @@ id PK, `user_id` FK CASCADE, `purpose` (`avatar`, `banner`, `thumbnail`), `video
 | `postgres` | только образ Postgres и `infra/postgres/init-roles.sh` при первом старте | суперпользователь для bootstrap. Приложение его не использует |
 | `pct_owner` | `migrate` (Alembic), владелец БД, схемы `public` и всех объектов | DDL. **Не** суперпользователь: `citext` и `pg_trgm` — trusted-расширения, владелец БД ставит их сам |
 | `pct_api` | api, seed | `SELECT, INSERT, UPDATE, DELETE` на все таблицы. Без DDL |
-| `pct_worker` | worker | `SELECT, UPDATE` на `jobs`, `DELETE` на `jobs`; `SELECT` + `UPDATE (status, failure_reason, hls_prefix, thumbnail_key, raw_key, duration_s, width, height, published_at, updated_at)` на `videos`; `SELECT, UPDATE (status)` на `image_uploads`; `SELECT` + `UPDATE (avatar_key, banner_key)` на `channels`; `DELETE` на `sessions` и `video_views` (уборка). Ничего больше: не видит `users.password_hash`, не создаёт сессии, не меняет роли |
+| `pct_worker` | worker | `SELECT, UPDATE` на `jobs`, `DELETE` на `jobs`; `SELECT` + `UPDATE (status, failure_reason, hls_prefix, thumbnail_key, raw_key, duration_s, width, height, published_at, updated_at)` на `videos`; `SELECT, UPDATE (status, failure_reason)` на `image_uploads`; `SELECT` + `UPDATE (avatar_key, banner_key)` на `channels`; `DELETE` на `sessions`, `SELECT (day), DELETE` на `video_views` (уборка). Массовые `DELETE` уборки идут с `synchronize_session=False`: иначе ORM делает предварительный `SELECT` ключей, на который у роли нет прав. Ничего больше: не видит `users.password_hash`, не создаёт сессии, не меняет роли |
 
 Роли создаёт init-скрипт Postgres при первом старте (пароли из `.env`). Там же создаётся база `pogchamptube_test` с теми же владельцем и правами: тесты (`docker compose --profile test run --rm tests`) мигрируют и чистят только её, а `conftest.py` отказывается работать с базой без суффикса `_test`. `GRANT` для каждой таблицы пишется **в той же миграции**, что её создаёт (скилл `db-migration`). Тест проверяет, что worker получает permission denied на `INSERT INTO sessions` и `UPDATE users`.
 

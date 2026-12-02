@@ -210,18 +210,28 @@ async def housekeeping(sessions: async_sessionmaker[AsyncSession]) -> None:
     """Daily cleanup (docs/database.md → "Уборка")."""
     async with sessions() as db, db.begin():
         await db.execute(
-            delete(Session).where(
+            delete(Session)
+            .where(
                 (Session.expires_at < func.now())
                 | (Session.last_seen_at < func.now() - timedelta(days=7))
             )
+            .execution_options(synchronize_session=False)
         )
         await db.execute(
-            delete(Job).where(
+            delete(Job)
+            .where(
                 Job.status.in_([JobStatus.done, JobStatus.failed]),
                 Job.updated_at < func.now() - timedelta(days=7),
             )
+            .execution_options(synchronize_session=False)
         )
-        await db.execute(delete(VideoView).where(VideoView.day < func.current_date() - 30))
+        # synchronize_session=False: no ORM pre-SELECT of primary keys, which the worker
+        # role may not read (it only has SELECT on video_views.day).
+        await db.execute(
+            delete(VideoView)
+            .where(VideoView.day < func.current_date() - 30)
+            .execution_options(synchronize_session=False)
+        )
     logger.info("housekeeping done")
 
 

@@ -86,17 +86,11 @@ async def get_video(video_id: VideoId, user: OptionalUser, db: Db) -> VideoOut:
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Count a view (call when playback starts)",
     description="At most one counted view per viewer per day (signed-in user, or anonymous "
-    "viewer identified by an HMAC of IP and user agent). 404 for invisible videos.",
+    "viewer identified by an HMAC of the IP). 404 for invisible videos.",
     responses=responses(403, 404),
 )
 async def record_view(video_id: VideoId, request: Request, user: OptionalUser, db: Db) -> Response:
-    await views.record_view(
-        db,
-        user,
-        video_id,
-        request.client.host if request.client else None,
-        request.headers.get("user-agent"),
-    )
+    await views.record_view(db, user, video_id, request.client.host if request.client else None)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -105,6 +105,43 @@ describe("watch page social", () => {
   });
 });
 
+describe("subscribe button", () => {
+  it("stays subscribed after a successful click and can unsubscribe", async () => {
+    const calls = mockApi((url, init) => {
+      if (url.endsWith("/auth/me"))
+        return { status: 200, body: { ...ME, channel: { ...ME.channel, id: "me" } } };
+      if (url.endsWith("/subscription"))
+        return {
+          status: 200,
+          body: {
+            subscribed: init.method === "PUT",
+            subscribers_count: init.method === "PUT" ? 8 : 7,
+          },
+        };
+      if (url.endsWith("/me/subscriptions")) return { status: 200, body: [] };
+      if (url.includes("/comments")) return { status: 200, body: { items: [], next_cursor: null } };
+      if (url.includes("/recommendations")) return { status: 200, body: [] };
+      if (url.includes(`/videos/${VID}`))
+        return { status: 200, body: { ...video, status: "ready" } };
+      return { status: 404 };
+    });
+    renderApp(`/watch?v=${VID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Подписаться" }));
+    expect(await screen.findByRole("button", { name: "Вы подписаны" })).toBeInTheDocument();
+    expect(await screen.findByText("8 подписчиков")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50)); // let refetches settle
+    expect(screen.getByRole("button", { name: "Вы подписаны" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Вы подписаны" }));
+    expect(await screen.findByRole("button", { name: "Подписаться" })).toBeInTheDocument();
+    expect(
+      calls
+        .filter((c) => c.url.endsWith("/subscription") && c.init.method !== "GET")
+        .map((c) => c.init.method),
+    ).toEqual(["PUT", "DELETE"]);
+  });
+});
+
 describe("channel page", () => {
   it("renders the header and the videos tab", async () => {
     mockApi((url) => {

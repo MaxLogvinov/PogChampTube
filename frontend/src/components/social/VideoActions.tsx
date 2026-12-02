@@ -13,6 +13,7 @@ import {
 import type { Video } from "../../api/videos";
 import { useMe } from "../../hooks/useAuth";
 import { formatCount } from "../../lib/format";
+import { Dialog } from "../ui/Dialog";
 import { DislikeIcon, LikeIcon, SaveIcon } from "../ui/icons";
 import styles from "./Social.module.css";
 
@@ -79,10 +80,15 @@ function SaveDialog({ videoId, onClose }: { videoId: string; onClose: () => void
   const key = ["my-playlists", videoId];
   const playlists = useQuery({ queryKey: key, queryFn: () => getMyPlaylists(videoId) });
   const [title, setTitle] = useState("");
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: key });
+    void qc.invalidateQueries({ queryKey: ["channel-playlists"] });
+    void qc.invalidateQueries({ queryKey: ["playlist"] });
+  };
   const toggle = useMutation({
     mutationFn: ({ id, add }: { id: string; add: boolean }) =>
       add ? addToPlaylist(id, videoId) : removeFromPlaylist(id, videoId),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: key }),
+    onSuccess: refresh,
   });
   const create = useMutation({
     mutationFn: async () => {
@@ -91,61 +97,54 @@ function SaveDialog({ videoId, onClose }: { videoId: string; onClose: () => void
     },
     onSuccess: () => {
       setTitle("");
-      void qc.invalidateQueries({ queryKey: key });
+      refresh();
     },
   });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (title.trim()) create.mutate();
-  };
 
   return (
-    <div className={styles.backdrop} onClick={onClose} role="presentation">
-      <div
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Сохранить в плейлист"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === "Escape" && onClose()}
-      >
-        <h2 className={styles.dialogTitle}>Сохранить в…</h2>
-        {playlists.data?.map((p) => (
-          <label key={p.id} className={styles.checkRow}>
-            <input
-              type="checkbox"
-              checked={Boolean(p.contains_video)}
-              onChange={(e) => toggle.mutate({ id: p.id, add: e.target.checked })}
-            />
-            <span>{p.title}</span>
-          </label>
-        ))}
-        {(toggle.isError || create.isError) && (
-          <p className={styles.muted}>Не удалось сохранить.</p>
-        )}
-        <form onSubmit={submit} className={styles.formActions}>
+    <Dialog title="Сохранить в…" onClose={onClose}>
+      {playlists.isPending && <p className={styles.muted}>Загрузка…</p>}
+      {playlists.isError && <p className={styles.muted}>Не удалось загрузить плейлисты.</p>}
+      {playlists.data?.map((p) => (
+        <label key={p.id} className={styles.checkRow}>
           <input
-            className={styles.input}
-            placeholder="Новый плейлист"
-            aria-label="Название нового плейлиста"
-            maxLength={150}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            type="checkbox"
+            checked={Boolean(p.contains_video)}
+            disabled={toggle.isPending}
+            onChange={(e) => toggle.mutate({ id: p.id, add: e.target.checked })}
           />
-          <button
-            type="submit"
-            className={styles.primary}
-            disabled={!title.trim() || create.isPending}
-          >
-            Создать
-          </button>
-        </form>
-        <div className={styles.formActions}>
-          <button type="button" className={styles.ghost} onClick={onClose}>
-            Готово
-          </button>
-        </div>
+          <span>{p.title}</span>
+        </label>
+      ))}
+      {(toggle.isError || create.isError) && <p className={styles.muted}>Не удалось сохранить.</p>}
+      <form
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          if (title.trim()) create.mutate();
+        }}
+        className={styles.formActions}
+      >
+        <input
+          className={styles.input}
+          placeholder="Новый плейлист"
+          aria-label="Название нового плейлиста"
+          maxLength={150}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <button
+          type="submit"
+          className={styles.primary}
+          disabled={!title.trim() || create.isPending}
+        >
+          Создать
+        </button>
+      </form>
+      <div className={styles.formActions}>
+        <button type="button" className={styles.ghost} onClick={onClose}>
+          Готово
+        </button>
       </div>
-    </div>
+    </Dialog>
   );
 }

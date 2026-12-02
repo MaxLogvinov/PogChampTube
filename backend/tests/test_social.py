@@ -539,3 +539,142 @@ async def test_viewable_clause_matches_can_view_video(make_client: Make) -> None
                     actor, video, is_allowed=name == "friend", has_open_report=False
                 )
                 assert (row.id in in_sql) == expected, (name, row.title)
+
+
+# --- review findings (stage 5) ---
+
+
+async def test_video_made_unlisted_later_leaves_strangers_public_playlist(
+    make_client: Make,
+) -> None:
+    # Security review S1 / VIS-09: unlisted videos only in their owner's playlists
+    owner, oid = await signup(make_client, "owner")
+    curator, _ = await signup(make_client, "curator")
+    vid = await make_video(oid)
+    pl = (await curator.post("/api/v1/playlists", json={"title": "Picks"})).json()["id"]
+    await curator.put(f"/api/v1/playlists/{pl}/videos/{vid}")
+    await owner.patch(f"/api/v1/videos/{vid}", json={"visibility": "unlisted"})
+    third, _ = await signup(make_client, "third")
+    for viewer in (make_client(), third):
+        assert (await viewer.get(f"/api/v1/playlists/{pl}")).json()["items"] == []
+    assert (await make_client().get("/api/v1/channels/curator/playlists")).json()[0][
+        "videos_count"
+    ] == 0
+    assert (await make_client().get(f"/api/v1/videos/{vid}")).status_code == 200  # link still works
+
+
+async def test_playlist_cards_use_a_constant_number_of_queries(make_client: Make) -> None:
+    # Security review S2: no N+1 on the channel's playlists tab
+    from sqlalchemy import event
+
+    owner, oid = await signup(make_client, "owner")
+    vid = await make_video(oid)
+    for i in range(6):
+        pl = (await owner.post("/api/v1/playlists", json={"title": f"P{i}"})).json()["id"]
+        await owner.put(f"/api/v1/playlists/{pl}/videos/{vid}")
+    statements: list[str] = []
+
+    def count(*args: Any) -> None:
+        statements.append(str(args[2]))
+
+    sync_engine = get_engine().sync_engine
+    event.listen(sync_engine, "before_cursor_execute", count)
+    try:
+        r = await make_client().get("/api/v1/channels/owner/playlists")
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", count)
+    assert len(r.json()) == 6 and all(p["videos_count"] == 1 for p in r.json())
+    assert len(statements) <= 5, statements
+
+
+async def test_reorder_requires_the_exact_set_and_is_bounded(make_client: Make) -> None:
+    # Security review S3
+    owner, oid = await signup(make_client, "owner")
+    a, b = await make_video(oid, "A"), await make_video(oid, "B")
+    pl = (await owner.post("/api/v1/playlists", json={"title": "L"})).json()["id"]
+    for vid in (a, b):
+        await owner.put(f"/api/v1/playlists/{pl}/videos/{vid}")
+    url = f"/api/v1/playlists/{pl}/order"
+    assert (await owner.put(url, json={"video_ids": [str(a)]})).status_code == 422  # partial
+    assert (await owner.put(url, json={"video_ids": [str(a), str(a)]})).status_code == 422
+    too_many = [str(uuid.uuid4()) for _ in range(501)]
+    assert (await owner.put(url, json={"video_ids": too_many})).status_code == 422
+    r = await owner.put(url, json={"video_ids": [str(b), str(a)]})
+    assert [v["title"] for v in r.json()["items"]] == ["B", "A"]
+
+
+async def test_rotating_user_agent_does_not_inflate_anonymous_views(make_client: Make) -> None:
+    # Security review S4 / SOC-09
+    _, oid = await signup(make_client, "owner")
+    vid = await make_video(oid)
+    anon = make_client()
+    for i in range(5):
+        await anon.post(f"/api/v1/videos/{vid}/view", headers={"User-Agent": f"bot-{i}"})
+    assert (await counters(vid))["views_count"] == 1
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "MDAwMS0wMS0wMVQwMDowMDowMCsxNDowMHwwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDA=",
+        "OTk5OS0xMi0zMVQyMzo1OTo1OS0xNDowMHwwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDA=",
+        "MjAyNi0wMS0wMVQwMDowMDowMHwwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDA=",  # naive
+        "!!!",
+    ],
+)
+async def test_malformed_feed_cursors_are_422(make_client: Make, cursor: str) -> None:
+    # Security review N1: never a 500
+    r = await make_client().get("/api/v1/feed", params={"cursor": cursor})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "bad_cursor"
+
+
+@pytest.mark.parametrize("cursor", ["\u00b2", "-1", "501", "abc"])
+async def test_malformed_search_cursors_are_422(make_client: Make, cursor: str) -> None:
+    r = await make_client().get(
+        "/api/v1/search", params={"q": "a", "cursor": cursor.encode().decode("unicode_escape")}
+    )
+    assert r.status_code == 422
+
+
+async def test_housekeeping_runs_as_the_worker_role(make_client: Make, worker_db: Any) -> None:
+    # Code review: the worker's grants cover every cleanup statement
+    from app.worker import __main__ as worker
+
+    _, oid = await signup(make_client, "owner")
+    vid = await make_video(oid)
+    await sql(
+        "INSERT INTO video_views (video_id, viewer_key, day) "
+        "VALUES (:v, decode(repeat('ab', 32), 'hex'), current_date - 40)",
+        v=vid,
+    )
+    await worker.housekeeping(worker_db)
+    assert await sql("SELECT 1 FROM video_views") == []
+
+
+async def test_deleting_a_root_with_live_replies_keeps_counts_right(make_client: Make) -> None:
+    owner, oid = await signup(make_client, "owner")
+    vid = await make_video(oid)
+    root = await comment(owner, vid, "root")
+    await comment(owner, vid, "reply", root["id"])
+    await owner.delete(f"/api/v1/comments/{root['id']}")
+    assert (await counters(vid))["comments_count"] == 1
+    items = (await owner.get(f"/api/v1/videos/{vid}/comments")).json()["items"]
+    assert items[0]["deleted"] is True and items[0]["replies_count"] == 1
+
+
+async def test_feed_pagination_with_equal_timestamps(make_client: Make) -> None:
+    _, oid = await signup(make_client, "owner")
+    ids = [await make_video(oid, f"v{i}") for i in range(5)]
+    await sql("UPDATE videos SET published_at = '2026-01-01T00:00:00Z'")
+    seen: list[str] = []
+    cursor = None
+    while True:
+        page = (
+            await make_client().get(
+                "/api/v1/feed", params={"limit": 2, **({"cursor": cursor} if cursor else {})}
+            )
+        ).json()
+        seen += [v["id"] for v in page["items"]]
+        if not (cursor := page["next_cursor"]):
+            break
+    assert sorted(seen) == sorted(str(i) for i in ids) and len(seen) == 5

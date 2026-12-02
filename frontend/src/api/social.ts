@@ -121,6 +121,12 @@ export const addToPlaylist = (playlistId: string, videoId: string) =>
 export const removeFromPlaylist = (playlistId: string, videoId: string) =>
   api<void>(`/playlists/${playlistId}/videos/${videoId}`, "DELETE");
 export const deletePlaylist = (id: string) => api<void>(`/playlists/${id}`, "DELETE");
+export const updatePlaylist = (
+  id: string,
+  input: { title?: string; description?: string; visibility?: Visibility },
+) => api<Playlist>(`/playlists/${id}`, "PATCH", input);
+export const reorderPlaylist = (id: string, videoIds: string[]) =>
+  api<Playlist>(`/playlists/${id}/order`, "PUT", { video_ids: videoIds });
 
 // --- studio ---
 export interface StudioVideo {

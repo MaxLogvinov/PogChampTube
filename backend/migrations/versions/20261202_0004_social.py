@@ -245,12 +245,23 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_video_views_day"), "video_views", ["day"], unique=False)
 
+    op.create_index(
+        "ix_videos_channel_listed",
+        "videos",
+        ["channel_id", sa.literal_column("published_at DESC"), sa.literal_column("id DESC")],
+        unique=False,
+        postgresql_where=sa.text(
+            "status = 'ready' AND visibility = 'public' AND moderation_state = 'ok'"
+        ),
+    )
+
     # Worker grants (docs/database.md -> "Роли и права"). pct_api gets DML via default privileges.
     op.execute("GRANT SELECT, UPDATE (status, failure_reason) ON image_uploads TO pct_worker")
     op.execute("GRANT SELECT (day), DELETE ON video_views TO pct_worker")
 
 
 def downgrade() -> None:
+    op.drop_index("ix_videos_channel_listed", table_name="videos")
     op.drop_index(op.f("ix_video_views_day"), table_name="video_views")
     op.drop_table("video_views")
     op.drop_index(op.f("ix_video_reactions_video_id"), table_name="video_reactions")

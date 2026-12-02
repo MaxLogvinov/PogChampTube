@@ -1,10 +1,11 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type FormEvent, useState } from "react";
 import { Link, Navigate } from "react-router";
 
 import { getMyVideos, type StudioVideo, uploadImage } from "../api/social";
-import { deleteVideo, updateVideo, type Visibility } from "../api/videos";
+import { deleteVideo, getVideo, updateVideo, videoKeys, type Visibility } from "../api/videos";
 import socialStyles from "../components/social/Social.module.css";
+import { Dialog } from "../components/ui/Dialog";
 import { useMe } from "../hooks/useAuth";
 import { formatCount, formatDate, formatDuration } from "../lib/format";
 import styles from "./StudioPage.module.css";
@@ -56,6 +57,8 @@ export function StudioPage() {
           Загрузить видео
         </Link>
       </div>
+      {query.isPending && <p className={styles.empty}>Загрузка…</p>}
+      {query.isError && <p className={styles.empty}>Не удалось загрузить видео.</p>}
       {query.isSuccess && videos.length === 0 && (
         <p className={styles.empty}>У вас пока нет видео.</p>
       )}
@@ -155,14 +158,18 @@ function Row({ video: v, onEdit }: { video: StudioVideo; onEdit: () => void }) {
 
 function EditDialog({ video, onClose }: { video: StudioVideo; onClose: () => void }) {
   const qc = useQueryClient();
+  const full = useQuery({ queryKey: videoKeys.one(video.id), queryFn: () => getVideo(video.id) });
   const [title, setTitle] = useState(video.title);
+  const [description, setDescription] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<Visibility>(video.visibility);
   const [thumbState, setThumbState] = useState<string | null>(null);
+  const currentDescription = description ?? full.data?.description ?? "";
   const save = useMutation({
-    mutationFn: () => updateVideo(video.id, { title: title.trim(), visibility }),
+    mutationFn: () =>
+      updateVideo(video.id, { title: title.trim(), description: currentDescription, visibility }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["studio"] });
-      void qc.invalidateQueries({ queryKey: ["video", video.id] });
+      void qc.invalidateQueries({ queryKey: videoKeys.one(video.id) });
       onClose();
     },
   });
@@ -174,70 +181,75 @@ function EditDialog({ video, onClose }: { video: StudioVideo; onClose: () => voi
       await uploadImage("thumbnail", file, video.id);
       setThumbState("Значок обновлён");
       void qc.invalidateQueries({ queryKey: ["studio"] });
+      void qc.invalidateQueries({ queryKey: videoKeys.one(video.id) });
     } catch (err) {
       setThumbState(err instanceof Error ? err.message : "Не удалось загрузить значок");
     }
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (title.trim()) save.mutate();
-  };
 
   return (
-    <div className={socialStyles.backdrop} onClick={onClose} role="presentation">
-      <form
-        className={socialStyles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Изменить видео"
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={submit}
-      >
-        <h2 className={socialStyles.dialogTitle}>Изменить видео</h2>
+    <Dialog
+      title="Изменить видео"
+      onClose={onClose}
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (title.trim()) save.mutate();
+      }}
+    >
+      <label className={styles.field}>
+        <span>Название</span>
+        <input
+          className={socialStyles.input}
+          value={title}
+          maxLength={100}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <label className={styles.field}>
+        <span>Описание</span>
+        <textarea
+          className={socialStyles.input}
+          value={currentDescription}
+          maxLength={5000}
+          rows={5}
+          disabled={full.isPending}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </label>
+      <label className={styles.field}>
+        <span>Доступ</span>
+        <select
+          className={socialStyles.input}
+          value={visibility}
+          onChange={(e) => setVisibility(e.target.value as Visibility)}
+        >
+          {Object.entries(VISIBILITY).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {video.status === "ready" && (
         <label className={styles.field}>
-          <span>Название</span>
-          <input
-            className={socialStyles.input}
-            value={title}
-            maxLength={100}
-            onChange={(e) => setTitle(e.target.value)}
-          />
+          <span>Значок видео (JPEG, PNG или WebP, до 5 МБ)</span>
+          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pickThumb} />
+          {thumbState && <span className={styles.muted}>{thumbState}</span>}
         </label>
-        <label className={styles.field}>
-          <span>Доступ</span>
-          <select
-            className={socialStyles.input}
-            value={visibility}
-            onChange={(e) => setVisibility(e.target.value as Visibility)}
-          >
-            {Object.entries(VISIBILITY).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {video.status === "ready" && (
-          <label className={styles.field}>
-            <span>Значок видео (JPEG, PNG или WebP, до 5 МБ)</span>
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pickThumb} />
-            {thumbState && <span className={styles.muted}>{thumbState}</span>}
-          </label>
-        )}
-        {save.isError && <p className={styles.bad}>Не удалось сохранить</p>}
-        <div className={socialStyles.formActions}>
-          <button type="button" className={socialStyles.ghost} onClick={onClose}>
-            Отмена
-          </button>
-          <button
-            type="submit"
-            className={socialStyles.primary}
-            disabled={!title.trim() || save.isPending}
-          >
-            Сохранить
-          </button>
-        </div>
-      </form>
-    </div>
+      )}
+      {save.isError && <p className={styles.bad}>Не удалось сохранить</p>}
+      <div className={socialStyles.formActions}>
+        <button type="button" className={socialStyles.ghost} onClick={onClose}>
+          Отмена
+        </button>
+        <button
+          type="submit"
+          className={socialStyles.primary}
+          disabled={!title.trim() || save.isPending || full.isPending}
+        >
+          Сохранить
+        </button>
+      </div>
+    </Dialog>
   );
 }

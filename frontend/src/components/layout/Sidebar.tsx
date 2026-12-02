@@ -23,7 +23,7 @@ const MAIN: Item[] = [
 
 const YOU: Item[] = [
   { to: "/studio", label: "Мои видео", icon: MyVideosIcon, auth: true },
-  { to: "/feed/playlists", label: "Плейлисты", icon: PlaylistIcon, auth: true },
+  { to: "PLAYLISTS", label: "Плейлисты", icon: PlaylistIcon, auth: true },
   { to: "/feed/history", label: "История", icon: HistoryIcon, auth: true },
 ];
 
@@ -44,7 +44,8 @@ export function Sidebar({ mode, onNavigate }: Props) {
   const link = (item: Item) => (
     <NavLink
       key={item.to}
-      to={item.to}
+      // "Плейлисты" opens the playlists tab of my own channel.
+      to={item.to === "PLAYLISTS" && me ? `/@${me.channel.handle}?tab=playlists` : item.to}
       end
       onClick={onNavigate}
       className={({ isActive }) => `${styles.item} ${isActive ? styles.active : ""}`}

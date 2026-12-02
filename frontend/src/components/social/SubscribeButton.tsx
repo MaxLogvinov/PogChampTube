@@ -19,17 +19,25 @@ export function SubscribeButton({ handle, channelId, subscribed, onChange }: Pro
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
-  const [optimistic, setOptimistic] = useState<boolean | null>(null);
-  const state = optimistic ?? subscribed;
+  // The button owns its state after the first click: the server's answer is the truth,
+  // the `subscribed` prop only seeds it (it may come from a cached, older response).
+  const [state, setState] = useState(subscribed);
 
   const mutation = useMutation({
     mutationFn: (next: boolean) => (next ? subscribe(handle) : unsubscribe(handle)),
-    onMutate: (next) => setOptimistic(next),
+    onMutate: (next) => {
+      const previous = state;
+      setState(next); // optimistic
+      return { previous };
+    },
+    onError: (_e, _next, ctx) => ctx && setState(ctx.previous),
     onSuccess: (out) => {
+      setState(out.subscribed);
       onChange?.(out.subscribed, out.subscribers_count);
       void qc.invalidateQueries({ queryKey: ["subscriptions"] });
+      void qc.invalidateQueries({ queryKey: ["channel", handle] });
+      void qc.invalidateQueries({ queryKey: ["video"] });
     },
-    onSettled: () => setOptimistic(null),
   });
 
   if (me && me.channel.id === channelId) return null;

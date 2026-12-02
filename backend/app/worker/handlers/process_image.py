@@ -96,7 +96,10 @@ async def run(sessions: async_sessionmaker[AsyncSession], upload_id: uuid.UUID) 
     old_key: str | None = None
     async with sessions() as db, db.begin():
         if job.purpose == ImagePurpose.thumbnail:
-            old_key = await db.scalar(select(Video.thumbnail_key).where(Video.id == job.video_id))
+            # Row lock: concurrent uploads for the same video replace keys one at a time.
+            old_key = await db.scalar(
+                select(Video.thumbnail_key).where(Video.id == job.video_id).with_for_update()
+            )
             target = await db.scalar(
                 update(Video)
                 .where(Video.id == job.video_id)
@@ -108,7 +111,9 @@ async def run(sessions: async_sessionmaker[AsyncSession], upload_id: uuid.UUID) 
             column = (
                 Channel.avatar_key if job.purpose == ImagePurpose.avatar else Channel.banner_key
             )
-            old_key = await db.scalar(select(column).where(Channel.id == job.user_id))
+            old_key = await db.scalar(
+                select(column).where(Channel.id == job.user_id).with_for_update()
+            )
             target = await db.scalar(
                 update(Channel)
                 .where(Channel.id == job.user_id)

@@ -1,0 +1,83 @@
+.page {
+  max-width: 1096px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.header {
+  margin-bottom: 24px;
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.meta,
+.notice {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.notice {
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.description {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card {
+  flex: 1;
+  min-width: 0;
+}
+
+.itemActions {
+  display: flex;
+  flex: none;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.error {
+  color: var(--danger);
+}
+
+@media (max-width: 656px) {
+  .page {
+    padding: 12px;
+  }
+}

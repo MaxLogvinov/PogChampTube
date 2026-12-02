@@ -7,7 +7,7 @@ item. It is validated strictly: a malformed cursor is a 422, never a SQL error.
 import base64
 import binascii
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Query
@@ -38,8 +38,12 @@ def decode(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
         return None
     try:
         at, item_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
-        return datetime.fromisoformat(at), uuid.UUID(item_id)
-    except (ValueError, UnicodeDecodeError, binascii.Error):
+        moment = datetime.fromisoformat(at)
+        if moment.tzinfo is None:
+            raise ValueError("naive timestamp")
+        # Normalise to UTC: extreme offsets (0001-01-01+14:00) overflow here, not in the DB.
+        return moment.astimezone(UTC), uuid.UUID(item_id)
+    except (ValueError, OverflowError, UnicodeDecodeError, binascii.Error):
         raise BadCursor() from None
 
 

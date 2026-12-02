@@ -68,6 +68,16 @@ class Video(TimestampMixin, Base):
             ),
         ),
         Index("ix_videos_channel", "channel_id", text("created_at DESC"), text("id DESC")),
+        # Channel tab and same-channel recommendations: listed videos by publication date.
+        Index(
+            "ix_videos_channel_listed",
+            "channel_id",
+            text("published_at DESC"),
+            text("id DESC"),
+            postgresql_where=text(
+                "status = 'ready' AND visibility = 'public' AND moderation_state = 'ok'"
+            ),
+        ),
         Index(
             "ix_videos_title_trgm",
             text("lower(title) gin_trgm_ops"),

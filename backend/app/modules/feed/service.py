@@ -1,5 +1,6 @@
 """Home feed, search and recommendations — always `listed_videos_clause` (VIS-05, ADR-0010)."""
 
+import re
 import uuid
 
 from sqlalchemy import and_, func, literal, or_, select
@@ -113,6 +114,7 @@ async def recommendations(
 def parse_search_cursor(cursor: str | None) -> int:
     if not cursor:
         return 0
-    if not cursor.isdigit() or int(cursor) > MAX_SEARCH_OFFSET:
+    # ASCII digits only: "²".isdigit() is True but int("²") fails.
+    if not re.fullmatch(r"[0-9]{1,3}", cursor) or int(cursor) > MAX_SEARCH_OFFSET:
         raise pagination.BadCursor()
     return int(cursor)

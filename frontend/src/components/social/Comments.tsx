@@ -25,6 +25,8 @@ export function Comments({ videoId, count }: { videoId: string; count: number })
         {formatCount(count)} {plural(count, "комментарий", "комментария", "комментариев")}
       </h2>
       <CommentForm videoId={videoId} />
+      {query.isPending && <p className={styles.muted}>Загрузка комментариев…</p>}
+      {query.isError && <p className={styles.muted}>Не удалось загрузить комментарии.</p>}
       {comments.map((c) => (
         <CommentItem key={c.id} videoId={videoId} comment={c} />
       ))}

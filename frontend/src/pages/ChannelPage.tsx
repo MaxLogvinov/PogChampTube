@@ -15,6 +15,7 @@ import {
 import { SubscribeButton } from "../components/social/SubscribeButton";
 import socialStyles from "../components/social/Social.module.css";
 import { Avatar } from "../components/ui/Avatar";
+import { Dialog } from "../components/ui/Dialog";
 import { VideoGrid } from "../components/video/VideoGrid";
 import { ME_KEY } from "../hooks/useAuth";
 import { formatCount, plural, timeAgo } from "../lib/format";
@@ -40,6 +41,8 @@ function ChannelView({ handle }: { handle: string }) {
   const [editing, setEditing] = useState(false);
 
   if (channel.error instanceof ApiError && channel.error.status === 404) return <NotFoundPage />;
+  if (channel.isError)
+    return <p className={styles.empty}>Не удалось загрузить канал. Обновите страницу.</p>;
   if (!channel.data) return <div className={styles.page} aria-busy="true" />;
   const c = channel.data;
 
@@ -114,7 +117,8 @@ function ChannelPlaylists({ handle }: { handle: string }) {
     queryKey: ["channel-playlists", handle],
     queryFn: () => getChannelPlaylists(handle),
   });
-  if (!playlists.data) return null;
+  if (playlists.isPending) return <p className={styles.empty}>Загрузка…</p>;
+  if (playlists.isError) return <p className={styles.empty}>Не удалось загрузить плейлисты.</p>;
   if (playlists.data.length === 0) return <p className={styles.empty}>Плейлистов пока нет.</p>;
   return (
     <div className={styles.playlists}>
@@ -163,71 +167,62 @@ function EditChannelDialog({ channel, onClose }: { channel: Channel; onClose: ()
       setBusy(null);
     }
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (title.trim()) save.mutate();
-  };
 
   return (
-    <div className={socialStyles.backdrop} onClick={onClose} role="presentation">
-      <form
-        className={socialStyles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Настройки канала"
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={submit}
-      >
-        <h2 className={socialStyles.dialogTitle}>Настройки канала</h2>
-        <label className={styles.field}>
-          <span>Название</span>
+    <Dialog
+      title="Настройки канала"
+      onClose={onClose}
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (title.trim()) save.mutate();
+      }}
+    >
+      <label className={styles.field}>
+        <span>Название</span>
+        <input
+          className={socialStyles.input}
+          value={title}
+          maxLength={50}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <label className={styles.field}>
+        <span>Описание</span>
+        <textarea
+          className={socialStyles.input}
+          value={description}
+          maxLength={1000}
+          rows={4}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </label>
+      {(["avatar", "banner"] as const).map((purpose) => (
+        <label key={purpose} className={styles.field}>
+          <span>
+            {purpose === "avatar" ? "Фото профиля" : "Баннер"} (JPEG, PNG или WebP, до 5 МБ)
+          </span>
           <input
-            className={socialStyles.input}
-            value={title}
-            maxLength={50}
-            onChange={(e) => setTitle(e.target.value)}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={busy !== null}
+            onChange={pick(purpose)}
           />
+          {busy === purpose && <span className={styles.meta}>Загрузка и обработка…</span>}
         </label>
-        <label className={styles.field}>
-          <span>Описание</span>
-          <textarea
-            className={socialStyles.input}
-            value={description}
-            maxLength={1000}
-            rows={4}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </label>
-        {(["avatar", "banner"] as const).map((purpose) => (
-          <label key={purpose} className={styles.field}>
-            <span>
-              {purpose === "avatar" ? "Фото профиля" : "Баннер"} (JPEG, PNG или WebP, до 5 МБ)
-            </span>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={busy !== null}
-              onChange={pick(purpose)}
-            />
-            {busy === purpose && <span className={styles.meta}>Загрузка и обработка…</span>}
-          </label>
-        ))}
-        {(error || save.isError) && (
-          <p className={styles.error}>{error ?? "Не удалось сохранить"}</p>
-        )}
-        <div className={socialStyles.formActions}>
-          <button type="button" className={socialStyles.ghost} onClick={onClose}>
-            Отмена
-          </button>
-          <button
-            type="submit"
-            className={socialStyles.primary}
-            disabled={!title.trim() || save.isPending}
-          >
-            Сохранить
-          </button>
-        </div>
-      </form>
-    </div>
+      ))}
+      {(error || save.isError) && <p className={styles.error}>{error ?? "Не удалось сохранить"}</p>}
+      <div className={socialStyles.formActions}>
+        <button type="button" className={socialStyles.ghost} onClick={onClose}>
+          Отмена
+        </button>
+        <button
+          type="submit"
+          className={socialStyles.primary}
+          disabled={!title.trim() || save.isPending}
+        >
+          Сохранить
+        </button>
+      </div>
+    </Dialog>
   );
 }

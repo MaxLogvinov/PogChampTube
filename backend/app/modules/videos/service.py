@@ -86,7 +86,7 @@ async def _lock_channel(db: AsyncSession, channel_id: uuid.UUID) -> None:
     await db.execute(select(Channel.id).where(Channel.id == channel_id).with_for_update())
 
 
-async def _load(db: AsyncSession, video_id: uuid.UUID) -> Video | None:
+async def load(db: AsyncSession, video_id: uuid.UUID) -> Video | None:
     return await db.get(Video, video_id, populate_existing=True)
 
 
@@ -145,7 +145,7 @@ def _to_out(
 
 async def _load_owned(db: AsyncSession, actor: User, video_id: uuid.UUID) -> Video:
     """The video if `actor` may edit it; otherwise 404 — never reveal it exists (VID-12)."""
-    video = await _load(db, video_id)
+    video = await load(db, video_id)
     if video is None or not policies.can_edit_video(actor, video):
         raise NotFound()
     return video
@@ -251,7 +251,7 @@ async def access(db: AsyncSession, actor: User | None, video: Video) -> tuple[bo
 
 async def require_visible(db: AsyncSession, actor: User | None, video_id: uuid.UUID) -> Video:
     """The video if `actor` may see it, else 404 (VIS-02, VIS-04). Call inside a transaction."""
-    video = await _load(db, video_id)
+    video = await load(db, video_id)
     if video is None or not (await access(db, actor, video))[0]:
         raise NotFound()
     return video
@@ -259,7 +259,7 @@ async def require_visible(db: AsyncSession, actor: User | None, video_id: uuid.U
 
 async def get_video(db: AsyncSession, actor: User | None, video_id: uuid.UUID) -> VideoOut:
     async with db.begin():
-        video = await _load(db, video_id)
+        video = await load(db, video_id)
         if video is None:
             raise NotFound()
         can_view, can_play = await access(db, actor, video)

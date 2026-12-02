@@ -154,8 +154,9 @@ generate_env() {
         if [ "$current" != "$HOST" ]; then
             # Only the address changes; secrets stay. The certificate is reissued below.
             log "Changing the public address: $current -> $HOST"
-            sed -i.bak -e "s|^PUBLIC_HOST=.*|PUBLIC_HOST=${HOST}|" -e "s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=https://${HOST}|" .env
-            chmod 600 .env .env.bak
+            # In place, no backup copy: a stray .env.bak would be one more file with secrets.
+            sed -i -e "s|^PUBLIC_HOST=.*|PUBLIC_HOST=${HOST}|" -e "s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=https://${HOST}|" .env
+            chmod 600 .env
             REISSUE_CERT=1
         fi
         return

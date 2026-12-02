@@ -99,7 +99,7 @@ async def get_channel(db: AsyncSession, actor: User | None, handle: str) -> Chan
             subscribers_count=channel.subscribers_count,
             videos_count=videos_count or 0,
             viewer_subscribed=await _is_subscribed(db, actor, channel.id),
-            can_edit=actor is not None and actor.id == channel.id,
+            can_edit=policies.can_edit_channel(actor, channel.id),
         )
 
 

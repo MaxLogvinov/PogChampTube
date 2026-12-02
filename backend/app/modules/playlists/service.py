@@ -4,13 +4,14 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from sqlalchemy import Integer, Uuid, and_, column, delete, func, literal, select, update, values
+from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import policies
 from app.core.errors import AppError, NotFound
+from app.core.storage import media_url
 from app.modules.auth.schemas import ChannelBrief
 from app.modules.playlists.models import Playlist, PlaylistItem, PlaylistVisibility
 from app.modules.users.models import Channel, User
@@ -52,7 +53,13 @@ class PlaylistUpdateIn(BaseModel):
 class OrderIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    video_ids: list[uuid.UUID]
+    video_ids: Annotated[list[uuid.UUID], Field(max_length=MAX_ITEMS)]
+
+    @model_validator(mode="after")
+    def _unique(self) -> "OrderIn":
+        if len(set(self.video_ids)) != len(self.video_ids):
+            raise ValueError("duplicate video ids")
+        return self
 
 
 class PlaylistCard(BaseModel):
@@ -82,22 +89,27 @@ class PlaylistFull(AppError):
     message = f"A playlist holds at most {MAX_ITEMS} videos"
 
 
+class BadOrder(AppError):
+    status_code = 422
+    code = "bad_order"
+    message = "video_ids must list every video of the playlist exactly once"
+
+
 class TooManyPlaylists(AppError):
     status_code = 409
     code = "too_many_playlists"
     message = f"At most {MAX_PLAYLISTS} playlists per channel"
 
 
-async def _visible_items(
-    db: AsyncSession, actor: User | None, playlist_id: uuid.UUID
-) -> list[Video]:
+async def _visible_items(db: AsyncSession, actor: User | None, playlist: Playlist) -> list[Video]:
     return list(
         (
             await db.scalars(
                 select(Video)
                 .join(PlaylistItem, PlaylistItem.video_id == Video.id)
                 .where(
-                    PlaylistItem.playlist_id == playlist_id, policies.viewable_videos_clause(actor)
+                    PlaylistItem.playlist_id == playlist.id,
+                    policies.playlist_items_clause(actor, playlist.channel_id),
                 )
                 .order_by(PlaylistItem.position, PlaylistItem.added_at)
             )
@@ -108,29 +120,48 @@ async def _visible_items(
 async def _cards(
     db: AsyncSession, actor: User | None, playlists: list[Playlist], video_id: uuid.UUID | None
 ) -> list[PlaylistCard]:
-    cards = []
-    for p in playlists:
-        items = await _visible_items(db, actor, p.id)
-        first_playable = next(
-            (
-                v
-                for v in items
-                if policies.can_play_video(actor, v, is_allowed=True, has_open_report=False)
-            ),
-            None,
+    """Two aggregate queries for any number of playlists (no N+1, no loading every item)."""
+    if not playlists:
+        return []
+    ids = [p.id for p in playlists]
+    visible = and_(
+        PlaylistItem.playlist_id.in_(ids),
+        policies.playlist_items_clause(actor, Playlist.__table__.c.channel_id),
+    )
+    base = (
+        select(PlaylistItem.playlist_id)
+        .join(Video, Video.id == PlaylistItem.video_id)
+        .join(Playlist, Playlist.id == PlaylistItem.playlist_id)
+        .where(visible)
+    )
+    contains = func.bool_or(PlaylistItem.video_id == video_id) if video_id else literal(None)
+    stats = {
+        row[0]: (row[1], row[2])
+        for row in await db.execute(
+            base.add_columns(func.count(), contains).group_by(PlaylistItem.playlist_id)
         )
-        cards.append(
-            PlaylistCard(
-                id=p.id,
-                title=p.title,
-                visibility=p.visibility,
-                videos_count=len(items),
-                thumbnail_url=video_card(first_playable).thumbnail_url if first_playable else None,
-                updated_at=p.updated_at,
-                contains_video=None if video_id is None else any(v.id == video_id for v in items),
-            )
+    }
+    thumbs = {
+        row[0]: row[1]
+        for row in await db.execute(
+            base.add_columns(Video.thumbnail_key)
+            .where(policies.playable_clause())
+            .ext(distinct_on(PlaylistItem.playlist_id))
+            .order_by(PlaylistItem.playlist_id, PlaylistItem.position, PlaylistItem.added_at)
         )
-    return cards
+    }
+    return [
+        PlaylistCard(
+            id=p.id,
+            title=p.title,
+            visibility=p.visibility,
+            videos_count=stats.get(p.id, (0, None))[0],
+            thumbnail_url=media_url(thumbs.get(p.id)),
+            updated_at=p.updated_at,
+            contains_video=None if video_id is None else bool(stats.get(p.id, (0, False))[1]),
+        )
+        for p in playlists
+    ]
 
 
 async def _load(
@@ -149,6 +180,7 @@ async def _load(
 
 async def create(db: AsyncSession, actor: User, data: PlaylistIn) -> PlaylistCard:
     async with db.begin():
+        await db.execute(select(Channel.id).where(Channel.id == actor.id).with_for_update())
         count = await db.scalar(
             select(func.count()).select_from(Playlist).where(Playlist.channel_id == actor.id)
         )
@@ -165,7 +197,7 @@ async def get(db: AsyncSession, actor: User | None, playlist_id: uuid.UUID) -> P
     async with db.begin():
         playlist = await _load(db, actor, playlist_id, edit=False)
         owner = await db.get_one(Channel, playlist.channel_id)
-        items = await _visible_items(db, actor, playlist.id)
+        items = await _visible_items(db, actor, playlist)
         return PlaylistOut(
             id=playlist.id,
             title=playlist.title,
@@ -248,12 +280,27 @@ async def reorder(
 ) -> PlaylistOut:
     async with db.begin():
         playlist = await _load(db, actor, playlist_id, edit=True)
-        positions = {vid: i for i, vid in enumerate(data.video_ids, start=1)}
-        for vid, pos in positions.items():
+        current = set(
+            (
+                await db.scalars(
+                    select(PlaylistItem.video_id).where(PlaylistItem.playlist_id == playlist.id)
+                )
+            ).all()
+        )
+        if set(data.video_ids) != current:
+            raise BadOrder()  # a partial list would leave duplicate positions
+        if data.video_ids:
+            order = values(
+                column("video_id", Uuid), column("position", Integer), name="new_order"
+            ).data([(vid, pos) for pos, vid in enumerate(data.video_ids, start=1)])
+            # One statement for the whole list (bounded by OrderIn).
             await db.execute(
                 update(PlaylistItem)
-                .where(PlaylistItem.playlist_id == playlist.id, PlaylistItem.video_id == vid)
-                .values(position=pos)
+                .where(
+                    PlaylistItem.playlist_id == playlist.id,
+                    PlaylistItem.video_id == order.c.video_id,
+                )
+                .values(position=order.c.position)
                 .execution_options(synchronize_session=False)
             )
         playlist.updated_at = func.now()
@@ -269,7 +316,7 @@ async def channel_playlists(
         if channel_id is None:
             raise NotFound()
         q = select(Playlist).where(Playlist.channel_id == channel_id)
-        if actor is None or actor.id != channel_id:
+        if not policies.can_see_private_playlists(actor, channel_id):
             q = q.where(Playlist.visibility == PlaylistVisibility.public)
         playlists = list((await db.scalars(q.order_by(Playlist.updated_at.desc()))).all())
         return await _cards(db, actor, playlists, None)

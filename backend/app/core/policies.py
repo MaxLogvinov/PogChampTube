@@ -10,6 +10,7 @@ the response must not reveal that the object exists (invariant 2).
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select
@@ -135,6 +136,37 @@ def viewable_videos_clause(actor: User | None) -> ColumnElement[bool]:
     )
 
 
+def playlist_items_clause(
+    actor: User | None, playlist_owner: ColumnElement[uuid.UUID] | uuid.UUID
+) -> ColumnElement[bool]:
+    """Items of a playlist the viewer may see (VIS-07, VIS-09): viewable to them AND, if
+    unlisted, belonging to the playlist's owner. Re-checked at read time, so a video made
+    unlisted after someone else added it disappears from their public playlist."""
+    own_or_not_unlisted = or_(
+        Video.visibility != VideoVisibility.unlisted,
+        Video.channel_id == playlist_owner,
+        *([Video.channel_id == actor.id] if actor is not None else []),
+    )
+    return and_(viewable_videos_clause(actor), own_or_not_unlisted)
+
+
+def playable_clause() -> ColumnElement[bool]:
+    """Media exists and is not hidden: safe to show a thumbnail in a list."""
+    return and_(Video.status == VideoStatus.ready, Video.moderation_state == ModerationState.ok)
+
+
+# --- channels & image uploads ---
+
+
+def can_edit_channel(actor: User | None, channel_id: uuid.UUID) -> bool:
+    return actor is not None and actor.id == channel_id
+
+
+def can_manage_image_upload(actor: User | None, upload_user_id: uuid.UUID) -> bool:
+    """Only the user the upload ticket was issued to (IMG-04)."""
+    return actor is not None and actor.id == upload_user_id
+
+
 # --- comments ---
 
 
@@ -151,6 +183,11 @@ def can_delete_comment(actor: User | None, comment: Comment, video: Video) -> bo
 
 
 # --- playlists ---
+
+
+def can_see_private_playlists(actor: User | None, channel_id: uuid.UUID) -> bool:
+    """The channel's owner sees all its playlists; others only public ones (CH-03)."""
+    return can_edit_channel(actor, channel_id)
 
 
 def can_view_playlist(actor: User | None, playlist: Playlist) -> bool:
