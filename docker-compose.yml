@@ -101,6 +101,8 @@ services:
     networks: [backend]
     cpus: 1.5
     mem_limit: 2g
+    # Time to kill ffmpeg and put the running job back into the queue on SIGTERM.
+    stop_grace_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -217,6 +219,7 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_API_SECRET}
       S3_WORKER_KEY_ID: ${S3_WORKER_KEY_ID}
       S3_WORKER_SECRET: ${S3_WORKER_SECRET}
+      WORKER_SCRATCH_DIR: /tmp/work
     depends_on:
       migrate:
         condition: service_completed_successfully

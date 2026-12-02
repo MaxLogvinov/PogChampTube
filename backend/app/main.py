@@ -8,6 +8,7 @@ from app.core.errors import install_error_handlers
 from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
 from app.modules.media_auth.router import router as media_auth_router
+from app.modules.videos.router import router as videos_router
 
 
 def create_app() -> FastAPI:
@@ -30,6 +31,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(media_auth_router)
     app.include_router(auth_router)
+    app.include_router(videos_router)
     return app
 
 

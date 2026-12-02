@@ -1,0 +1,171 @@
+.page {
+  display: flex;
+  gap: 24px;
+  max-width: 1754px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.primary {
+  flex: 1;
+  min-width: 0;
+}
+
+.secondary {
+  flex: none;
+  width: 402px;
+}
+
+.title {
+  margin: 12px 0 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.owner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.channel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-right: 12px;
+}
+
+.channelTitle {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.channelHandle {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  font-weight: 500;
+}
+
+.chip:hover {
+  background: var(--active);
+}
+
+.description {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--chip);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.badge {
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--active);
+  font-size: 12px;
+}
+
+.descriptionText {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.more {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 500;
+}
+
+.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  padding: 24px;
+  border-radius: var(--radius);
+  background: #000;
+  color: #fff;
+  font-size: 16px;
+  text-align: center;
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.skeleton {
+  border-radius: var(--radius);
+  background: var(--skeleton);
+}
+
+.skeletonPlayer {
+  aspect-ratio: 16 / 9;
+}
+
+.skeletonLine {
+  height: 28px;
+  margin-top: 12px;
+  width: 70%;
+}
+
+.skeletonShort {
+  height: 20px;
+  margin-top: 12px;
+  width: 40%;
+}
+
+@media (max-width: 1000px) {
+  .page {
+    flex-direction: column;
+  }
+
+  .secondary {
+    width: auto;
+  }
+}
+
+@media (max-width: 656px) {
+  .page {
+    padding: 0 0 24px;
+  }
+
+  .player,
+  .placeholder {
+    border-radius: 0;
+  }
+
+  .title,
+  .owner,
+  .description {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+}

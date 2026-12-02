@@ -49,7 +49,8 @@ RUN apt-get update \
 USER app
 CMD ["python", "-m", "app.worker"]
 
-FROM runtime AS test
+# Tests need ffmpeg too (worker handlers run against real files).
+FROM worker AS test
 # /app is not writable for the app user: keep tool caches in /tmp.
 ENV RUFF_CACHE_DIR=/tmp/.ruff_cache \
     MYPY_CACHE_DIR=/tmp/.mypy_cache \
