@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import status
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -116,7 +116,10 @@ async def report_video(db: AsyncSession, actor: User, video_id: uuid.UUID, data:
             )
             .on_conflict_do_nothing(
                 index_elements=[Report.video_id, Report.reporter_id],
-                index_where=Report.status == ReportStatus.open,
+                # A SQL literal, not a bound parameter: with a parameter Postgres can match
+                # the partial index only in custom plans, and after 5 executions of the
+                # prepared statement (generic plan) the insert failed (pentest F3).
+                index_where=text("status = 'open'"),
             )
             .returning(Report.id)
         )

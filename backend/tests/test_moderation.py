@@ -465,3 +465,16 @@ async def test_owner_deleting_a_comment_under_own_video_is_not_moderation(
     cid = (await fan.post(f"/api/v1/videos/{vid}/comments", json={"body": "hi"})).json()["id"]
     assert (await owner.delete(f"/api/v1/comments/{cid}")).status_code == 204
     assert await audit_rows("delete_comment") == []
+
+
+async def test_reports_keep_working_after_the_prepared_statement_goes_generic(
+    make_client: Make,
+) -> None:
+    # Pentest F3: ON CONFLICT ... WHERE status = $1 lost its partial index once Postgres
+    # switched the prepared statement to a generic plan (after 5 runs) -> 500.
+    _, oid = await signup(make_client, "owner")
+    vid = await make_video(oid)
+    for i in range(8):
+        reporter, _ = await signup(make_client, f"reporter{i}")
+        assert (await report(reporter, vid)).status_code == 204, i
+        assert (await report(reporter, vid)).status_code == 409, i
