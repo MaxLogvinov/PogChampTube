@@ -14,7 +14,11 @@ import {
 import type { Visibility } from "../api/videos";
 import socialStyles from "../components/social/Social.module.css";
 import { Dialog } from "../components/ui/Dialog";
-import { CompactVideoCard, watchUrl } from "../components/video/VideoCard";
+import {
+  CompactVideoCard,
+  CompactVideoListSkeleton,
+  watchUrl,
+} from "../components/video/VideoCard";
 import { timeAgo } from "../lib/format";
 import styles from "./PlaylistPage.module.css";
 import { NotFoundPage } from "./StatusPages";
@@ -40,7 +44,12 @@ export function PlaylistPage() {
   if (!valid || (playlist.error instanceof ApiError && playlist.error.status === 404)) {
     return <NotFoundPage />;
   }
-  if (playlist.isPending) return <p className={styles.notice}>Загрузка…</p>;
+  if (playlist.isPending)
+    return (
+      <div className={styles.page}>
+        <CompactVideoListSkeleton />
+      </div>
+    );
   if (playlist.isError) return <p className={styles.notice}>Не удалось загрузить плейлист.</p>;
   return <PlaylistView playlist={playlist.data} />;
 }

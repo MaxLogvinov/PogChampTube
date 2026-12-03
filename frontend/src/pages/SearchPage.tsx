@@ -2,7 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 
 import { search } from "../api/social";
-import { CompactVideoCard } from "../components/video/VideoCard";
+import { CompactVideoCard, CompactVideoListSkeleton } from "../components/video/VideoCard";
 import styles from "./Page.module.css";
 
 export function SearchPage() {
@@ -21,7 +21,8 @@ export function SearchPage() {
 
   return (
     <div className={styles.narrow}>
-      {query.isPending && <p className={styles.notice}>Поиск…</p>}
+      {query.isPending && <CompactVideoListSkeleton />}
+      {query.isError && <p className={styles.notice}>Не удалось выполнить поиск.</p>}
       {query.isSuccess && videos.length === 0 && (
         <p className={styles.notice}>По запросу «{q}» ничего не найдено.</p>
       )}

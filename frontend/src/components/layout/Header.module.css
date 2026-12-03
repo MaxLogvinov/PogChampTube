@@ -253,6 +253,20 @@
     display: none;
   }
 
+  /* "Войти" becomes an icon button (the link keeps its accessible name from the text). */
+  .signIn {
+    padding: 0 8px;
+  }
+
+  .signIn span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .header {
     padding: 0 8px;
   }

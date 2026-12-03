@@ -162,11 +162,26 @@
     border-radius: 0;
   }
 
-  .title,
-  .owner,
-  .description {
-    margin-left: 12px;
-    margin-right: 12px;
+  /* Content gets a 12 px gutter; the player (first child) stays edge to edge. */
+  .primary,
+  .secondary {
+    padding: 0 12px;
+  }
+
+  .primary > :first-child {
+    margin: 0 -12px;
+  }
+
+  /* Like the YouTube app: the action pills scroll sideways instead of widening the page. */
+  .actions {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .actions > * {
+    flex: none;
   }
 }
 

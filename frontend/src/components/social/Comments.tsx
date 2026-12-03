@@ -76,7 +76,7 @@ function CommentForm({
     return parentId ? null : (
       <p className={styles.muted}>
         <Link
-          className={styles.linkButton}
+          className={styles.inlineLink}
           to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
         >
           Войдите

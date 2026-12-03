@@ -16,3 +16,14 @@
 .word b {
   font-weight: 700;
 }
+
+@media (max-width: 420px) {
+  /* Phones: tighter wordmark so the header buttons fit at 360 px. */
+  .logo {
+    padding: 0 6px 0 8px;
+  }
+
+  .word {
+    font-size: 16px;
+  }
+}

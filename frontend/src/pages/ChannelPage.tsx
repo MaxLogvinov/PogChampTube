@@ -43,14 +43,27 @@ function ChannelView({ handle }: { handle: string }) {
   if (channel.error instanceof ApiError && channel.error.status === 404) return <NotFoundPage />;
   if (channel.isError)
     return <p className={styles.empty}>Не удалось загрузить канал. Обновите страницу.</p>;
-  if (!channel.data) return <div className={styles.page} aria-busy="true" />;
+  if (!channel.data)
+    return (
+      <div className={styles.page} aria-busy="true" aria-label="Загрузка">
+        <div className={styles.header} aria-hidden="true">
+          <div className={`${styles.avatar} ${styles.skeletonAvatar}`} />
+          <div className={styles.info}>
+            <div className={`${styles.skeletonLine} ${styles.skeletonTitle}`} />
+            <div className={styles.skeletonLine} />
+          </div>
+        </div>
+      </div>
+    );
   const c = channel.data;
 
   return (
     <div className={styles.page}>
       {c.banner_url && <img className={styles.banner} src={c.banner_url} alt="" />}
       <header className={styles.header}>
-        <Avatar title={c.title} seed={c.id} src={c.avatar_url} size={160} />
+        <div className={styles.avatar}>
+          <Avatar title={c.title} seed={c.id} src={c.avatar_url} size={160} />
+        </div>
         <div className={styles.info}>
           <h1 className={styles.title}>{c.title}</h1>
           <p className={styles.meta}>

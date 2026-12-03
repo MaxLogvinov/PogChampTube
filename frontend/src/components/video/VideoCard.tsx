@@ -111,3 +111,20 @@ export function VideoCardSkeleton() {
     </div>
   );
 }
+
+/** Loading placeholders for compact lists: search, playlists, recommendations (UI-04). */
+export function CompactVideoListSkeleton({ count = 6 }: { count?: number }) {
+  return (
+    <div className={styles.skeletonList} aria-busy="true" aria-label="Загрузка">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className={styles.compact} aria-hidden="true">
+          <div className={`${styles.thumb} ${styles.skeleton}`} />
+          <div className={styles.text}>
+            <div className={`${styles.skeletonLine} ${styles.skeleton}`} />
+            <div className={`${styles.skeletonShort} ${styles.skeleton}`} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

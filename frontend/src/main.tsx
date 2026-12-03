@@ -6,10 +6,11 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 
 import { App } from "./App";
-import { applyTheme } from "./hooks/useTheme";
+import { applyTheme, followSystemTheme } from "./hooks/useTheme";
 
 // No inline <script> is allowed by the CSP, so the theme is applied here, before rendering.
 applyTheme();
+followSystemTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false } },

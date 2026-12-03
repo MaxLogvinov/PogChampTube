@@ -140,3 +140,9 @@ a.meta:hover {
   width: 60%;
   height: 16px;
 }
+
+.skeletonList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
