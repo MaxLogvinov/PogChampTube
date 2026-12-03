@@ -86,6 +86,20 @@ check_compose_version() {
     fi
 }
 
+# Network steps on a flaky connection: retry a few times before giving up.
+retry() {
+    local attempt
+    for attempt in 1 2 3 4; do
+        if "$@"; then
+            return 0
+        fi
+        [ "$attempt" -lt 4 ] || break
+        log "Failed (attempt $attempt of 4; often a network hiccup) — retrying in 20 s"
+        sleep 20
+    done
+    return 1
+}
+
 install_docker() {
     if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
         log "Docker is already installed: $(docker --version)"
@@ -95,15 +109,16 @@ install_docker() {
     log "Installing Docker Engine from the official apt repository"
     # shellcheck disable=SC1091
     . /etc/os-release
-    $SUDO apt-get update -qq
-    $SUDO apt-get install -y -qq ca-certificates curl openssl
+    retry $SUDO apt-get update -qq
+    retry $SUDO apt-get install -y -qq ca-certificates curl openssl
     $SUDO install -m 0755 -d /etc/apt/keyrings
-    $SUDO curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+    retry $SUDO curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
     $SUDO chmod a+r /etc/apt/keyrings/docker.asc
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" |
         $SUDO tee /etc/apt/sources.list.d/docker.list >/dev/null
-    $SUDO apt-get update -qq
-    $SUDO apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    # apt-get update only warns when a source is unreachable; the install is what fails.
+    retry sh -c "$SUDO apt-get update -qq && $SUDO apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin" ||
+        die "could not install Docker (no access to download.docker.com?)"
     $SUDO systemctl enable --now docker
 }
 
@@ -254,16 +269,8 @@ start_stack() {
     # through depends_on: service_completed_successfully.
     # Builds download base images and OS/npm/PyPI packages: on a flaky network one of them can
     # time out. Retry; finished layers are cached, so each attempt resumes where it stopped.
-    local attempt
-    for attempt in 1 2 3 4; do
-        if docker_cmd compose up -d --build --wait --wait-timeout 300 nginx api worker; then
-            return
-        fi
-        [ "$attempt" -lt 4 ] || break
-        log "Build or start failed (attempt $attempt of 4; often a network hiccup) — retrying in 20 s"
-        sleep 20
-    done
-    die "the stack did not start; see the output above and 'docker compose logs'"
+    retry docker_cmd compose up -d --build --wait --wait-timeout 300 nginx api worker ||
+        die "the stack did not start; see the output above and 'docker compose logs'"
 }
 
 seed() {
