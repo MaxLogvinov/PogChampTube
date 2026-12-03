@@ -115,3 +115,21 @@ def test_allowlist_does_not_open_unready_or_hidden_videos() -> None:
 def test_only_owner_can_edit(actor: str) -> None:
     assert not policies.can_edit_video(ACTORS[actor][0], video())
     assert policies.can_edit_video(ACTORS["owner"][0], video())
+
+
+@pytest.mark.parametrize("role", [UserRole.moderator, UserRole.admin])
+@pytest.mark.parametrize("status", ["uploading", "queued", "processing", "failed"])
+def test_staff_never_see_someones_private_draft(role: UserRole, status: str) -> None:
+    # Pentest F1 / MOD-08: an unprocessed private video is not open to staff without a report.
+    staff, vid = user(role), video(V.private)
+    vid.status = VideoStatus(status)
+    assert not policies.can_view_video(staff, vid, is_allowed=False, has_open_report=False)
+    assert policies.can_view_video(staff, vid, is_allowed=False, has_open_report=True)
+
+
+@pytest.mark.parametrize("role", [UserRole.moderator, UserRole.admin])
+def test_staff_see_a_private_video_they_hid(role: UserRole) -> None:
+    # Hiding closes the reports; staff must still be able to review and restore it.
+    staff, vid = user(role), video(V.private)
+    vid.moderation_state = ModerationState.hidden
+    assert policies.can_view_video(staff, vid, is_allowed=False, has_open_report=False)
