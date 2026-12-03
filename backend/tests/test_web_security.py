@@ -129,3 +129,20 @@ async def test_no_state_changing_get_endpoints(client: httpx.AsyncClient) -> Non
         "/api/v1/admin/audit",
         "/api/v1/me/history",
     }
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        ("GET", "/api/v1/search?q=a%00b", None),
+        ("GET", "/api/v1/feed?cursor=%00", None),
+        ("POST", "/api/v1/auth/login", {"email": "a\u0000@b.c", "password": "x" * 10}),
+    ],
+)
+async def test_nul_characters_are_rejected_not_500(
+    client: httpx.AsyncClient, method: str, url: str, body: dict[str, str] | None
+) -> None:
+    # Pentest F2: Postgres text cannot hold U+0000; it used to surface as a 500.
+    r = await client.request(method, url, json=body)
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "validation_error"
