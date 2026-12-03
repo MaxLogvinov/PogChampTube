@@ -260,7 +260,7 @@ seed() {
         log "Skipping demo data (--no-seed)"
         return
     fi
-    log "Loading demo data: 6 accounts, 21 videos through the real pipeline (a few minutes)"
+    log "Loading demo data: 6 accounts, 21 videos and 8 Shorts through the real pipeline (a few minutes)"
     docker_cmd compose --profile seed run --rm seed
 }
 

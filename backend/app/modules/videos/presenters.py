@@ -10,7 +10,9 @@ from pydantic import BaseModel
 from app.core.storage import media_url
 from app.modules.auth.schemas import ChannelBrief
 from app.modules.users.models import Channel
-from app.modules.videos.models import Video, VideoStatus, VideoVisibility
+from app.modules.videos.models import Video, VideoStatus, VideoVisibility, is_short
+
+SNIPPET_LEN = 160
 
 
 def channel_brief(channel: Channel) -> ChannelBrief:
@@ -32,6 +34,8 @@ class VideoCard(BaseModel):
     visibility: VideoVisibility
     status: VideoStatus
     channel: ChannelBrief
+    is_short: bool  # vertical and at most 3 minutes
+    description_snippet: str  # first lines of the description, for search results
 
 
 def video_card(video: Video, *, can_play: bool = True) -> VideoCard:
@@ -45,4 +49,6 @@ def video_card(video: Video, *, can_play: bool = True) -> VideoCard:
         visibility=video.visibility,
         status=video.status,
         channel=channel_brief(video.channel),
+        is_short=is_short(video),
+        description_snippet=video.description[:SNIPPET_LEN],
     )

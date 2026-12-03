@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
+from boto3.s3.transfer import TransferConfig
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -77,6 +78,7 @@ class DemoVideo:
     description: str
     pattern: str
     visibility: VideoVisibility = VideoVisibility.public
+    vertical: bool = False  # vertical and short: a Short
 
 
 V = DemoVideo
@@ -110,6 +112,22 @@ VIDEOS = [
     V("gleb", "Бесплатные подписчики тут!!!", "Переходи по ссылке в описании.", "rgb"),
 ]
 SPAM_TITLE = VIDEOS[-1].title
+
+
+def S(owner: str, title: str, pattern: str) -> DemoVideo:
+    return DemoVideo(owner, title, "#shorts", pattern, vertical=True)
+
+
+SHORTS = [
+    S("anna", "Лук за 15 секунд", "gradient"),
+    S("anna", "Кофе в турке", "bars"),
+    S("boris", "Рассвет в горах", "mandelbrot"),
+    S("boris", "Узел за 10 секунд", "rgb"),
+    S("vera", "Python: 1 трюк", "testsrc2"),
+    S("vera", "Git: отмена коммита", "bars"),
+    S("gleb", "Рифф дня #1", "life"),
+    S("dina", "Скетч за минуту", "gradient"),
+]
 
 COMMENTS = [
     "Отличное видео, спасибо!",
@@ -152,7 +170,8 @@ async def upload(db: AsyncSession, owner: User, v: DemoVideo, index: int, tmp: P
         caption=v.title,
         hue=rng.randrange(0, 360, 15),
         tone_hz=rng.choice([220, 330, 440, 550, 660]),
-        duration_s=rng.randint(8, 16),
+        duration_s=rng.randint(10, 25) if v.vertical else rng.randint(8, 16),
+        vertical=v.vertical,
     )
     created = await videos.create_video(
         db, owner, VideoCreateIn(title=v.title, description=v.description, visibility=v.visibility)
@@ -166,6 +185,8 @@ async def upload(db: AsyncSession, owner: User, v: DemoVideo, index: int, tmp: P
         get_settings().s3_bucket_raw,
         raw_key,
         ExtraArgs={"ContentType": "video/mp4"},
+        # One thread: s3transfer's default pool keeps ~80 MB of buffers next to ffmpeg.
+        Config=TransferConfig(use_threads=False),
     )
     path.unlink()
     # The per-user in-flight limit (3) applies to the seed too. Wait for a free slot first:
@@ -220,7 +241,7 @@ async def wait_ready(db: AsyncSession, ids: list[uuid.UUID]) -> None:
 
 async def social(db: AsyncSession, users: dict[str, User], ids: dict[str, uuid.UUID]) -> None:
     viewers = [u for h, u in users.items() if h != "moderator"]
-    owner_of = {v.title: v.owner for v in VIDEOS}
+    owner_of = {v.title: v.owner for v in VIDEOS + SHORTS}
     public = [t for t in ids if t != SPAM_TITLE and t != "Ночь в палатке под дождём"]
 
     for user in viewers:  # subscriptions
@@ -321,11 +342,57 @@ async def previous_run(db: AsyncSession) -> str:
     return "loaded" if ours == set(handles) and len(rows) == len(handles) else "conflict"
 
 
+async def add_missing_shorts(db: AsyncSession) -> None:
+    """Additive upgrade of an already seeded stand: upload the demo Shorts its demo accounts
+    do not have yet, with a few likes and views. Never touches anything else."""
+    async with db.begin():
+        owners = {
+            u.channel.handle: u
+            for u in (
+                await db.scalars(
+                    select(User)
+                    .join(Channel, Channel.id == User.id)
+                    .where(User.email.endswith("@" + EMAIL_DOMAIN))
+                )
+            ).all()
+        }
+        have = set(
+            (
+                await db.scalars(
+                    select(Video.title).where(
+                        Video.channel_id.in_([u.id for u in owners.values()]),
+                        Video.title.in_([s.title for s in SHORTS]),
+                    )
+                )
+            ).all()
+        )
+    missing = [s for s in SHORTS if s.title not in have and s.owner in owners]
+    if not missing:
+        log.info("demo data already loaded; nothing to do")
+        return
+    ids: dict[str, uuid.UUID] = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, v in enumerate(missing):
+            ids[v.title] = await upload(db, owners[v.owner], v, i, Path(tmp))
+            log.info("uploaded short %d/%d: %s", i + 1, len(missing), v.title)
+    await wait_ready(db, list(ids.values()))
+    await spread_dates(db, list(ids.values()))
+    viewers = [u for h, u in owners.items() if h != "moderator"]
+    owner_of = {s.title: s.owner for s in missing}
+    for title, vid in ids.items():
+        for user in viewers:
+            if user.channel.handle != owner_of[title] and rng.random() < 0.6:
+                await reactions.set_reaction(db, user, vid, "like")
+        for n in range(rng.randint(20, 200)):
+            await views.record_view(db, None, vid, f"198.51.100.{n % 250 + 1}")
+    log.info("added %d demo Shorts", len(ids))
+
+
 async def seed(password: str, moderator_password: str) -> int:
     async with get_sessionmaker()() as db:
         state = await previous_run(db)
         if state == "loaded":
-            log.info("demo data already loaded; nothing to do")
+            await add_missing_shorts(db)  # demo data from before Shorts existed
             return 0
         if state == "conflict":
             log.warning(
@@ -337,9 +404,9 @@ async def seed(password: str, moderator_password: str) -> int:
         log.info("created %d demo accounts", len(users))
         ids: dict[str, uuid.UUID] = {}
         with tempfile.TemporaryDirectory() as tmp:
-            for i, v in enumerate(VIDEOS):
+            for i, v in enumerate(VIDEOS + SHORTS):
                 ids[v.title] = await upload(db, users[v.owner], v, i, Path(tmp))
-                log.info("uploaded %d/%d: %s", i + 1, len(VIDEOS), v.title)
+                log.info("uploaded %d/%d: %s", i + 1, len(VIDEOS) + len(SHORTS), v.title)
         await wait_ready(db, list(ids.values()))
         await spread_dates(db, list(ids.values()))
         await social(db, users, ids)

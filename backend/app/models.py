@@ -9,7 +9,7 @@ from app.modules.playlists.models import Playlist, PlaylistItem
 from app.modules.reactions.models import VideoReaction
 from app.modules.subscriptions.models import Subscription
 from app.modules.users.models import Channel, User
-from app.modules.videos.models import Video, VideoAccess, VideoView
+from app.modules.videos.models import Video, VideoAccess, VideoView, WatchHistory
 from app.worker.models import Job
 
 __all__ = [
@@ -29,4 +29,5 @@ __all__ = [
     "VideoAccess",
     "VideoReaction",
     "VideoView",
+    "WatchHistory",
 ]

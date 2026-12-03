@@ -14,9 +14,11 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     Text,
+    and_,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.db import Base, CreatedAtMixin, TimestampMixin
 from app.modules.users.models import Channel
@@ -148,3 +150,42 @@ class VideoView(Base):
     )
     viewer_key: Mapped[bytes] = mapped_column(LargeBinary(32), primary_key=True)
     day: Mapped[date] = mapped_column(Date, primary_key=True, index=True)
+
+
+# --- Shorts: decided by the media itself, after processing (no flag to set or fake) ---
+
+SHORT_MAX_DURATION_S = 180
+
+
+def is_short(video: Video) -> bool:
+    """Vertical and at most 3 minutes, like YouTube Shorts."""
+    return (
+        video.width is not None
+        and video.height is not None
+        and video.duration_s is not None
+        and video.height > video.width
+        and video.duration_s <= SHORT_MAX_DURATION_S
+    )
+
+
+def shorts_clause() -> ColumnElement[bool]:
+    """SQL form of is_short (the two must agree; tested)."""
+    return and_(Video.height > Video.width, Video.duration_s <= SHORT_MAX_DURATION_S)
+
+
+class WatchHistory(Base):
+    """«История»: the last time a signed-in user started playing a video (one row per pair).
+    Written together with the view counter; listed through viewable_videos_clause."""
+
+    __tablename__ = "watch_history"
+    __table_args__ = (Index("ix_watch_history_user_recent", "user_id", text("watched_at DESC")),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    video_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    watched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )

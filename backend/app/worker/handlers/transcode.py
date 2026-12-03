@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import storage
 from app.core.config import get_settings
-from app.modules.videos.models import Video, VideoStatus
+from app.modules.videos.models import SHORT_MAX_DURATION_S, Video, VideoStatus
 from app.worker import ffmpeg
 
 logger = logging.getLogger(__name__)
@@ -73,7 +73,12 @@ async def run(
             entries.append((variant, w, h))
         (out / "master.m3u8").write_text(ffmpeg.master_playlist(entries), encoding="utf-8")
         await ffmpeg.thumbnail(
-            src, out / "thumb.jpg", at_s=probe.duration_s * 0.1, video_index=probe.video_index
+            src,
+            out / "thumb.jpg",
+            at_s=probe.duration_s * 0.1,
+            video_index=probe.video_index,
+            # Shorts get a vertical cover (same rule as videos.models.is_short).
+            portrait=probe.height > probe.width and round(probe.duration_s) <= SHORT_MAX_DURATION_S,
         )
 
         prefix = f"v/{video_id}/"

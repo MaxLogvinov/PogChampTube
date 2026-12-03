@@ -228,7 +228,7 @@ services:
       DEMO_MODERATOR_PASSWORD: ${DEMO_MODERATOR_PASSWORD}
     tmpfs:
       - /tmp
-    mem_limit: 512m
+    mem_limit: 1g  # ffmpeg generating clips + the Python process
     depends_on:
       worker:
         condition: service_healthy

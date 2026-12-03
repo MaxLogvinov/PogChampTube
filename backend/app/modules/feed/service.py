@@ -2,22 +2,28 @@
 
 import re
 import uuid
+from typing import Literal
 
-from sqlalchemy import and_, func, literal, or_, select
+from sqlalchemy import and_, func, literal, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import pagination, policies
 from app.modules.users.models import User
 from app.modules.videos import service as videos
-from app.modules.videos.models import Video
+from app.modules.videos.models import Video, shorts_clause
 from app.modules.videos.presenters import VideoCard, video_card
 
 MAX_SEARCH_OFFSET = 500
 SIMILARITY = 0.3
 
 
-async def home(db: AsyncSession, cursor: str | None, limit: int) -> pagination.Page[VideoCard]:
-    """Newest listed videos first, keyset pagination (FEED-01)."""
+FeedKind = Literal["all", "videos", "shorts"]
+
+
+async def home(
+    db: AsyncSession, cursor: str | None, limit: int, kind: FeedKind = "all"
+) -> pagination.Page[VideoCard]:
+    """Newest listed videos first, keyset pagination (FEED-01); optionally only or no Shorts."""
     after = pagination.decode(cursor)
     async with db.begin():
         q = (
@@ -25,6 +31,10 @@ async def home(db: AsyncSession, cursor: str | None, limit: int) -> pagination.P
             .where(policies.listed_videos_clause())
             .order_by(Video.published_at.desc(), Video.id.desc())
         )
+        if kind == "shorts":
+            q = q.where(shorts_clause())
+        elif kind == "videos":
+            q = q.where(not_(shorts_clause()))
         if after:
             q = q.where(
                 or_(

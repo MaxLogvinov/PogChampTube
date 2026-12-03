@@ -101,6 +101,24 @@ def _fps(rate: str | None) -> float:
         return 0.0
 
 
+def _rotation(stream: dict[str, object]) -> int:
+    """Display rotation in degrees, normalised to 0/90/180/270 (side data or legacy tag)."""
+    raw: object = None
+    side = stream.get("side_data_list")
+    if isinstance(side, list):
+        for item in side:
+            if isinstance(item, dict) and "rotation" in item:
+                raw = item["rotation"]
+                break
+    if raw is None:
+        tags = stream.get("tags")
+        raw = tags.get("rotate") if isinstance(tags, dict) else None
+    try:
+        return round(float(str(raw)) / 90) * 90 % 360 if raw is not None else 0
+    except ValueError:
+        return 0
+
+
 async def probe(path: Path) -> ProbeResult:
     out = await run(
         [
@@ -129,11 +147,16 @@ async def probe(path: Path) -> ProbeResult:
         duration = float(fmt.get("duration") or v.get("duration") or 0)
     except ValueError:
         duration = 0.0
+    width, height = int(v.get("width") or 0), int(v.get("height") or 0)
+    if _rotation(v) in (90, 270):
+        # Phones store portrait video as landscape frames + a display matrix. ffmpeg
+        # auto-rotates while transcoding, so all sizes must use the displayed orientation.
+        width, height = height, width
     return ProbeResult(
         format_names=frozenset(str(fmt.get("format_name", "")).split(",")),
         duration_s=duration,
-        width=int(v.get("width") or 0),
-        height=int(v.get("height") or 0),
+        width=width,
+        height=height,
         fps=_fps(v.get("avg_frame_rate")) or _fps(v.get("r_frame_rate")),
         video_index=int(v.get("index", 0)),
         audio_index=int(audios[0].get("index", 0)) if audios else None,
@@ -220,14 +243,22 @@ async def transcode_variant(
 
 
 async def thumbnail(
-    src: Path, dest: Path, at_s: float, *, video_index: int, timeout_s: float = 120
+    src: Path,
+    dest: Path,
+    at_s: float,
+    *,
+    video_index: int,
+    portrait: bool = False,
+    timeout_s: float = 120,
 ) -> None:
+    """A 1280x720 cover, or 720x1280 for Shorts; the frame is letterboxed, never cropped."""
+    w, h = (720, 1280) if portrait else (1280, 720)
     await run(
         [
             "ffmpeg", "-nostdin", "-y", "-v", "error", *SAFE_INPUT,
             "-ss", f"{at_s:.2f}", "-i", str(src), "-map", f"0:{video_index}", "-frames:v", "1",
-            "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
-            "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black",
+            "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black",
             "-q:v", "3", str(dest),
         ],
         timeout_s=timeout_s,
@@ -246,29 +277,38 @@ def master_playlist(entries: list[tuple[Variant, int, int]]) -> str:
 # --- demo content (scripts/seed.py): generated locally, never from user input ---
 
 DEMO_PATTERNS = {
-    "testsrc2": "testsrc2=size=1280x720:rate=25",
-    "bars": "smptehdbars=size=1280x720:rate=25",
-    "mandelbrot": "mandelbrot=size=1280x720:rate=25",
-    "life": "life=size=1280x720:rate=25:mold=10:ratio=0.1:death_color=#202040:life_color=#40c0ff",
-    "rgb": "rgbtestsrc=size=1280x720:rate=25",
-    "gradient": "gradients=size=1280x720:rate=25:speed=0.02",
+    "testsrc2": "testsrc2=rate=25",
+    "bars": "smptehdbars=rate=25",
+    "mandelbrot": "mandelbrot=rate=25",
+    "life": "life=rate=25:mold=10:ratio=0.1:death_color=#202040:life_color=#40c0ff",
+    "rgb": "rgbtestsrc=rate=25",
+    "gradient": "gradients=rate=25:speed=0.02",
 }
 DEMO_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
 async def generate_demo_video(
-    dest: Path, *, pattern: str, caption: str, hue: int, tone_hz: int, duration_s: int
+    dest: Path,
+    *,
+    pattern: str,
+    caption: str,
+    hue: int,
+    tone_hz: int,
+    duration_s: int,
+    vertical: bool = False,
 ) -> None:
     """A synthetic test-pattern clip with a caption and a sine tone. Only lavfi generators
     (no input file, no protocol access), so nothing untrusted is decoded here. The caption
     goes through a text file with expansion off: no filter-graph escaping to get wrong.
     lavfi is the one input format outside FORMAT_WHITELIST: the graph is built only from the
     constants above and integers, and the protocol whitelist still applies."""
+    size = "720x1280" if vertical else "1280x720"  # vertical clips are Shorts
     caption_file = dest.with_suffix(".txt")
     caption_file.write_text(caption, encoding="utf-8")
     video = (
-        f"{DEMO_PATTERNS[pattern]},hue=h={int(hue)},"
-        f"drawtext=fontfile={DEMO_FONT}:textfile={caption_file}:expansion=none:fontsize=52:"
+        f"{DEMO_PATTERNS[pattern]}:size={size},hue=h={int(hue)},"
+        f"drawtext=fontfile={DEMO_FONT}:textfile={caption_file}:expansion=none:"
+        f"fontsize={40 if vertical else 52}:"
         "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=24:"
         "x=(w-text_w)/2:y=h-text_h-80"
     )
@@ -280,7 +320,8 @@ async def generate_demo_video(
                 "-protocol_whitelist", "file,pipe", "-f", "lavfi",
                 "-i", f"sine=frequency={int(tone_hz)}:sample_rate=48000",
                 "-t", str(int(duration_s)), "-shortest",
-                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                # Few threads: x264 allocates per thread, the seed container has 512 MB.
+                "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(dest),
             ],
             timeout_s=120,
