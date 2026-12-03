@@ -1,0 +1,950 @@
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index 9c8b120..ea1b920 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -2,15 +2,17 @@ import { Route, Routes } from "react-router";
+ 
+ import { Layout } from "./components/layout/Layout";
+ import { ChannelPage } from "./pages/ChannelPage";
++import { HistoryPage } from "./pages/HistoryPage";
+ import { HomePage } from "./pages/HomePage";
+ import { LoginPage } from "./pages/LoginPage";
+ import { ModerationPage } from "./pages/ModerationPage";
+ import { PlaylistPage } from "./pages/PlaylistPage";
+ import { RegisterPage } from "./pages/RegisterPage";
+ import { SearchPage } from "./pages/SearchPage";
++import { ShortsPage } from "./pages/ShortsPage";
+ import { UploadPage } from "./pages/UploadPage";
+ import { WatchPage } from "./pages/WatchPage";
+-import { ComingSoonPage, NotFoundPage } from "./pages/StatusPages";
++import { ComingSoonPage, EmptySectionPage, NotFoundPage } from "./pages/StatusPages";
+ import { StudioPage } from "./pages/StudioPage";
+ 
+ export function App() {
+@@ -26,7 +28,10 @@ export function App() {
+         <Route path="results" element={<SearchPage />} />
+         <Route path="playlist" element={<PlaylistPage />} />
+         <Route path="moderation" element={<ModerationPage />} />
+-        <Route path="feed/:section" element={<ComingSoonPage title="Раздел в разработке" />} />
++        <Route path="shorts/:id?" element={<ShortsPage />} />
++        <Route path="feed/history" element={<HistoryPage />} />
++        <Route path="feed/subscriptions" element={<ComingSoonPage title="Подписки" />} />
++        <Route path="feed/:section" element={<EmptySectionPage />} />
+         {/* /@handle — the page itself checks the "@" prefix and the handle format */}
+         <Route path=":handle" element={<ChannelPage />} />
+         <Route path="*" element={<NotFoundPage />} />
+diff --git a/frontend/src/api/social.ts b/frontend/src/api/social.ts
+index 6afb1d8..e543cee 100644
+--- a/frontend/src/api/social.ts
++++ b/frontend/src/api/social.ts
+@@ -17,6 +17,9 @@ export interface VideoCard {
+   visibility: Visibility;
+   status: VideoStatus;
+   channel: ChannelBrief;
++  /** Vertical and at most 3 minutes: shown in the Shorts player. */
++  is_short: boolean;
++  description_snippet: string;
+ }
+ 
+ const qs = (params: Record<string, string | number | null | undefined>) => {
+@@ -27,7 +30,19 @@ const qs = (params: Record<string, string | number | null | undefined>) => {
+ };
+ 
+ // --- feed & search ---
+-export const getFeed = (cursor?: string | null) => api<Page<VideoCard>>(`/feed${qs({ cursor })}`);
++export type FeedKind = "all" | "videos" | "shorts";
++export const getFeed = (cursor?: string | null, kind: FeedKind = "all", limit?: number) =>
++  api<Page<VideoCard>>(`/feed${qs({ cursor, kind: kind === "all" ? null : kind, limit })}`);
++
++// --- watch history ---
++export interface HistoryItem {
++  video: VideoCard;
++  watched_at: string;
++}
++export const getHistory = (cursor?: string | null) =>
++  api<Page<HistoryItem>>(`/me/history${qs({ cursor })}`);
++export const removeFromHistory = (videoId: string) => api<void>(`/me/history/${videoId}`, "DELETE");
++export const clearHistory = () => api<void>("/me/history", "DELETE");
+ export const search = (q: string, cursor?: string | null) =>
+   api<Page<VideoCard>>(`/search${qs({ q, cursor })}`);
+ export const getRecommendations = (id: string) => api<VideoCard[]>(`/videos/${id}/recommendations`);
+diff --git a/frontend/src/components/layout/Sidebar.tsx b/frontend/src/components/layout/Sidebar.tsx
+index e5c53a2..ab2cf16 100644
+--- a/frontend/src/components/layout/Sidebar.tsx
++++ b/frontend/src/components/layout/Sidebar.tsx
+@@ -6,7 +6,15 @@ import { getMySubscriptions } from "../../api/social";
+ import { Avatar } from "../ui/Avatar";
+ 
+ import { useMe } from "../../hooks/useAuth";
+-import { HistoryIcon, HomeIcon, MyVideosIcon, PlaylistIcon, SubscriptionsIcon } from "../ui/icons";
++import {
++  HistoryIcon,
++  HomeIcon,
++  MyVideosIcon,
++  PlaylistIcon,
++  ShortsIcon,
++  SubscriptionsIcon,
++} from "../ui/icons";
++import { NAVIGATOR } from "./navigator";
+ import styles from "./Sidebar.module.css";
+ 
+ interface Item {
+@@ -18,6 +26,7 @@ interface Item {
+ 
+ const MAIN: Item[] = [
+   { to: "/", label: "Главная", icon: HomeIcon },
++  { to: "/shorts", label: "Shorts", icon: ShortsIcon },
+   { to: "/feed/subscriptions", label: "Подписки", icon: SubscriptionsIcon, auth: true },
+ ];
+ 
+@@ -46,7 +55,7 @@ export function Sidebar({ mode, onNavigate }: Props) {
+       key={item.to}
+       // "Плейлисты" opens the playlists tab of my own channel.
+       to={item.to === "PLAYLISTS" && me ? `/@${me.channel.handle}?tab=playlists` : item.to}
+-      end
++      end={item.to === "/"} // "Shorts" stays highlighted on /shorts/:id
+       onClick={onNavigate}
+       className={({ isActive }) => `${styles.item} ${isActive ? styles.active : ""}`}
+     >
+@@ -89,6 +98,10 @@ export function Sidebar({ mode, onNavigate }: Props) {
+           ))}
+         </div>
+       ) : null}
++      <div className={styles.section}>
++        <div className={styles.heading}>Навигатор</div>
++        {NAVIGATOR.map((n) => link({ to: `/feed/${n.slug}`, label: n.label, icon: n.icon }))}
++      </div>
+       {!me && (
+         <div className={`${styles.section} ${styles.hint}`}>
+           Войдите, чтобы ставить отметки «Нравится», писать комментарии и подписываться.
+diff --git a/frontend/src/components/layout/navigator.ts b/frontend/src/components/layout/navigator.ts
+new file mode 100644
+index 0000000..f2cd71e
+--- /dev/null
++++ b/frontend/src/components/layout/navigator.ts
+@@ -0,0 +1,28 @@
++import type { ComponentType, SVGProps } from "react";
++
++import {
++  CoursesIcon,
++  FilmIcon,
++  GamingIcon,
++  LiveIcon,
++  MusicIcon,
++  NewsIcon,
++  PodcastIcon,
++  SportsIcon,
++} from "../ui/icons";
++
++/** «Навигатор» sections, like on YouTube. They have no content yet: each opens an empty page. */
++export const NAVIGATOR: {
++  slug: string;
++  label: string;
++  icon: ComponentType<SVGProps<SVGSVGElement>>;
++}[] = [
++  { slug: "music", label: "Музыка", icon: MusicIcon },
++  { slug: "movies", label: "Фильмы", icon: FilmIcon },
++  { slug: "live", label: "Трансляции", icon: LiveIcon },
++  { slug: "gaming", label: "Видеоигры", icon: GamingIcon },
++  { slug: "news", label: "Новости", icon: NewsIcon },
++  { slug: "sports", label: "Спорт", icon: SportsIcon },
++  { slug: "learning", label: "Курсы", icon: CoursesIcon },
++  { slug: "podcasts", label: "Подкасты", icon: PodcastIcon },
++];
+diff --git a/frontend/src/components/player/Player.tsx b/frontend/src/components/player/Player.tsx
+index d43b356..b29906d 100644
+--- a/frontend/src/components/player/Player.tsx
++++ b/frontend/src/components/player/Player.tsx
+@@ -14,6 +14,8 @@ interface Props {
+   poster?: string | null;
+   title: string;
+   onPlaybackStart?: () => void;
++  /** Shorts: a 9:16 frame that starts muted on its own and loops, like on YouTube. */
++  vertical?: boolean;
+ }
+ 
+ /**
+@@ -21,7 +23,7 @@ interface Props {
+  * hls.js is imported lazily so it is not part of the main bundle.
+  * Quality menu: "Авто" (ABR) or a fixed rendition; switching does not reload the page.
+  */
+-export function Player({ src, poster, title, onPlaybackStart }: Props) {
++export function Player({ src, poster, title, onPlaybackStart, vertical = false }: Props) {
+   const videoRef = useRef<HTMLVideoElement>(null);
+   const hlsRef = useRef<Hls | null>(null);
+   const [levels, setLevels] = useState<Level[]>([]);
+@@ -99,12 +101,15 @@ export function Player({ src, poster, title, onPlaybackStart }: Props) {
+       : `${levels.find((l) => l.index === selected)?.height}p`;
+ 
+   return (
+-    <div className={styles.player}>
++    <div className={`${styles.player} ${vertical ? styles.vertical : ""}`}>
+       <video
+         ref={videoRef}
+         className={styles.video}
+         controls
+         playsInline
++        autoPlay={vertical}
++        muted={vertical}
++        loop={vertical}
+         poster={poster ?? undefined}
+         aria-label={title}
+         onPlay={onPlaybackStart}
+diff --git a/frontend/src/components/video/ShortsShelf.tsx b/frontend/src/components/video/ShortsShelf.tsx
+new file mode 100644
+index 0000000..ed0927f
+--- /dev/null
++++ b/frontend/src/components/video/ShortsShelf.tsx
+@@ -0,0 +1,29 @@
++import { useQuery } from "@tanstack/react-query";
++
++import { getFeed } from "../../api/social";
++import { ShortsIcon } from "../ui/icons";
++import { ShortCard } from "./VideoCard";
++import styles from "./ShortsShelf.module.css";
++
++/** «Shorts» row on the home page (SHORT-*): newest vertical videos, scrolls sideways. */
++export function ShortsShelf() {
++  const shorts = useQuery({
++    queryKey: ["feed", "shorts-shelf"],
++    queryFn: () => getFeed(null, "shorts", 12),
++  });
++  const items = shorts.data?.items ?? [];
++  if (!items.length) return null; // nothing to show (or still loading): no empty shelf
++  return (
++    <section className={styles.shelf} aria-labelledby="shorts-shelf-title">
++      <h2 id="shorts-shelf-title" className={styles.title}>
++        <ShortsIcon className={styles.icon} />
++        Shorts
++      </h2>
++      <div className={styles.row}>
++        {items.map((v) => (
++          <ShortCard key={v.id} video={v} />
++        ))}
++      </div>
++    </section>
++  );
++}
+diff --git a/frontend/src/components/video/VideoCard.tsx b/frontend/src/components/video/VideoCard.tsx
+index c0bf9cf..ab47518 100644
+--- a/frontend/src/components/video/VideoCard.tsx
++++ b/frontend/src/components/video/VideoCard.tsx
+@@ -1,3 +1,4 @@
++import type React from "react";
+ import { Link } from "react-router";
+ 
+ import type { VideoCard as Card } from "../../api/social";
+@@ -9,9 +10,20 @@ export function watchUrl(id: string, list?: string): string {
+   return `/watch?v=${id}${list ? `&list=${list}` : ""}`;
+ }
+ 
++export const shortsUrl = (id: string) => `/shorts/${id}`;
++
++/** Shorts open in the vertical Shorts player (outside playlists), like on YouTube. */
++export const videoUrl = (video: Card, list?: string) =>
++  video.is_short && !list ? shortsUrl(video.id) : watchUrl(video.id, list);
++
+ function Thumb({ video, list }: { video: Card; list?: string }) {
+   return (
+-    <Link to={watchUrl(video.id, list)} className={styles.thumb} tabIndex={-1} aria-hidden="true">
++    <Link
++      to={videoUrl(video, list)}
++      className={`${styles.thumb} ${video.is_short ? styles.shortThumb : ""}`}
++      tabIndex={-1}
++      aria-hidden="true"
++    >
+       {video.thumbnail_url ? (
+         <img src={video.thumbnail_url} alt="" loading="lazy" />
+       ) : (
+@@ -46,7 +58,7 @@ export function VideoCard({ video, hideChannel = false }: { video: Card; hideCha
+         )}
+         <div className={styles.text}>
+           <h3 className={styles.title}>
+-            <Link to={watchUrl(video.id)} title={video.title}>
++            <Link to={videoUrl(video)} title={video.title}>
+               {video.title}
+             </Link>
+           </h3>
+@@ -82,7 +94,7 @@ export function CompactVideoCard({
+       <Thumb video={video} list={list} />
+       <div className={styles.text}>
+         <h3 className={styles.compactTitle}>
+-          <Link to={watchUrl(video.id, list)} title={video.title}>
++          <Link to={videoUrl(video, list)} title={video.title}>
+             {video.title}
+           </Link>
+         </h3>
+@@ -129,3 +141,85 @@ export function CompactVideoListSkeleton({ count = 6 }: { count?: number }) {
+     </div>
+   );
+ }
++
++/** Vertical card for the Shorts shelf (SHORT-*). */
++export function ShortCard({ video }: { video: Card }) {
++  return (
++    <article className={styles.short}>
++      <Link to={shortsUrl(video.id)} className={styles.shortCover} tabIndex={-1} aria-hidden="true">
++        {video.thumbnail_url ? (
++          <img src={video.thumbnail_url} alt="" loading="lazy" />
++        ) : (
++          <span className={styles.noThumb} />
++        )}
++      </Link>
++      <h3 className={styles.title}>
++        <Link to={shortsUrl(video.id)} title={video.title}>
++          {video.title}
++        </Link>
++      </h3>
++      <div className={styles.meta}>{formatViews(video.views_count)}</div>
++    </article>
++  );
++}
++
++/** Search result row: large thumbnail, title, meta, channel and a description snippet. */
++export function SearchResultCard({
++  video,
++  meta,
++  action,
++}: {
++  video: Card;
++  /** Replaces the views/date line (e.g. "watched 2 hours ago" in History). */
++  meta?: string;
++  action?: React.ReactNode;
++}) {
++  return (
++    <article className={styles.result}>
++      <Thumb video={video} />
++      <div className={styles.resultText}>
++        <div className={styles.resultHead}>
++          <h3 className={styles.resultTitle}>
++            <Link to={videoUrl(video)} title={video.title}>
++              {video.title}
++            </Link>
++          </h3>
++          {action}
++        </div>
++        <div className={styles.meta}>
++          {meta ?? `${formatViews(video.views_count)} · ${timeAgo(video.published_at)}`}
++        </div>
++        <Link to={`/@${video.channel.handle}`} className={`${styles.meta} ${styles.resultChannel}`}>
++          <Avatar
++            title={video.channel.title}
++            seed={video.channel.id}
++            src={video.channel.avatar_url}
++            size={24}
++          />
++          {video.channel.title}
++        </Link>
++        {/* Plain text: React escapes it (SEC-02). */}
++        {video.description_snippet && video.description_snippet !== "#shorts" && (
++          <p className={styles.snippet}>{video.description_snippet}</p>
++        )}
++      </div>
++    </article>
++  );
++}
++
++export function SearchResultsSkeleton({ count = 4 }: { count?: number }) {
++  return (
++    <div className={styles.results} role="status" aria-busy="true">
++      <span className="visually-hidden">Загрузка…</span>
++      {Array.from({ length: count }, (_, i) => (
++        <div key={i} className={styles.result} aria-hidden="true">
++          <div className={`${styles.thumb} ${styles.skeleton}`} />
++          <div className={styles.resultText}>
++            <div className={`${styles.skeletonLine} ${styles.skeleton}`} />
++            <div className={`${styles.skeletonShort} ${styles.skeleton}`} />
++          </div>
++        </div>
++      ))}
++    </div>
++  );
++}
+diff --git a/frontend/src/pages/HistoryPage.module.css b/frontend/src/pages/HistoryPage.module.css
+new file mode 100644
+index 0000000..1fdcae2
+--- /dev/null
++++ b/frontend/src/pages/HistoryPage.module.css
+@@ -0,0 +1,55 @@
++.page {
++  max-width: 1096px;
++  margin: 0 auto;
++  padding: 16px 24px 48px;
++}
++
++.head {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 12px;
++  align-items: center;
++  justify-content: space-between;
++  margin-bottom: 24px;
++}
++
++.title {
++  margin: 0;
++  font-size: 28px;
++  font-weight: 700;
++}
++
++.muted {
++  color: var(--text-secondary);
++}
++
++.remove {
++  display: inline-flex;
++  flex: none;
++  align-items: center;
++  justify-content: center;
++  width: 36px;
++  height: 36px;
++  border: 0;
++  border-radius: 50%;
++  background: transparent;
++  color: var(--text);
++}
++
++.remove:hover {
++  background: var(--hover);
++}
++
++.more {
++  margin-top: 16px;
++}
++
++@media (max-width: 656px) {
++  .page {
++    padding: 12px 12px 32px;
++  }
++
++  .title {
++    font-size: 22px;
++  }
++}
+diff --git a/frontend/src/pages/HistoryPage.tsx b/frontend/src/pages/HistoryPage.tsx
+new file mode 100644
+index 0000000..0114a61
+--- /dev/null
++++ b/frontend/src/pages/HistoryPage.tsx
+@@ -0,0 +1,113 @@
++import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
++import { useState } from "react";
++import { Navigate } from "react-router";
++
++import { clearHistory, getHistory, removeFromHistory } from "../api/social";
++import socialStyles from "../components/social/Social.module.css";
++import { Dialog } from "../components/ui/Dialog";
++import { CloseIcon } from "../components/ui/icons";
++import { SearchResultCard, SearchResultsSkeleton } from "../components/video/VideoCard";
++import cardStyles from "../components/video/VideoCard.module.css";
++import { useMe } from "../hooks/useAuth";
++import { timeAgo } from "../lib/format";
++import styles from "./HistoryPage.module.css";
++
++const KEY = ["history"] as const;
++
++/** «История» (HIST-*): videos I started playing, latest first. */
++export function HistoryPage() {
++  const { data: me, isPending } = useMe();
++  const qc = useQueryClient();
++  const [confirm, setConfirm] = useState(false);
++  const query = useInfiniteQuery({
++    queryKey: KEY,
++    queryFn: ({ pageParam }) => getHistory(pageParam),
++    initialPageParam: null as string | null,
++    getNextPageParam: (last) => last.next_cursor,
++    enabled: Boolean(me),
++  });
++  const refresh = () => void qc.invalidateQueries({ queryKey: KEY });
++  const remove = useMutation({ mutationFn: removeFromHistory, onSuccess: refresh });
++  const clear = useMutation({
++    mutationFn: clearHistory,
++    onSuccess: () => {
++      setConfirm(false);
++      refresh();
++    },
++  });
++
++  if (isPending) return null;
++  if (!me) return <Navigate to="/login?next=%2Ffeed%2Fhistory" replace />;
++  const items = query.data?.pages.flatMap((p) => p.items) ?? [];
++
++  return (
++    <div className={styles.page}>
++      <div className={styles.head}>
++        <h1 className={styles.title}>История просмотров</h1>
++        {items.length > 0 && (
++          <button type="button" className={socialStyles.ghost} onClick={() => setConfirm(true)}>
++            Очистить историю
++          </button>
++        )}
++      </div>
++      {query.isPending && <SearchResultsSkeleton />}
++      {query.isError && <p className={styles.muted}>Не удалось загрузить историю.</p>}
++      {query.isSuccess && items.length === 0 && (
++        <p className={styles.muted}>Здесь появятся видео, которые вы начнёте смотреть.</p>
++      )}
++      <div className={cardStyles.results}>
++        {items.map(({ video, watched_at }) => (
++          <SearchResultCard
++            key={video.id}
++            video={video}
++            meta={`Просмотрено ${timeAgo(watched_at)}`}
++            action={
++              <button
++                type="button"
++                className={styles.remove}
++                aria-label={`Удалить из истории: ${video.title}`}
++                disabled={remove.isPending}
++                onClick={() => remove.mutate(video.id)}
++              >
++                <CloseIcon />
++              </button>
++            }
++          />
++        ))}
++      </div>
++      {query.hasNextPage && (
++        <button
++          type="button"
++          className={`${socialStyles.ghost} ${styles.more}`}
++          disabled={query.isFetchingNextPage}
++          onClick={() => void query.fetchNextPage()}
++        >
++          Показать ещё
++        </button>
++      )}
++      {confirm && (
++        <Dialog title="Очистить историю просмотров?" onClose={() => setConfirm(false)}>
++          <p className={styles.muted}>Счётчики просмотров у видео не изменятся.</p>
++          {clear.isError && (
++            <p className={styles.muted} role="alert">
++              Не удалось очистить историю.
++            </p>
++          )}
++          <div className={socialStyles.formActions}>
++            <button type="button" className={socialStyles.ghost} onClick={() => setConfirm(false)}>
++              Отмена
++            </button>
++            <button
++              type="button"
++              className={socialStyles.primary}
++              disabled={clear.isPending}
++              onClick={() => clear.mutate()}
++            >
++              Очистить
++            </button>
++          </div>
++        </Dialog>
++      )}
++    </div>
++  );
++}
+diff --git a/frontend/src/pages/HomePage.tsx b/frontend/src/pages/HomePage.tsx
+index 52b249b..9f4d645 100644
+--- a/frontend/src/pages/HomePage.tsx
++++ b/frontend/src/pages/HomePage.tsx
+@@ -1,18 +1,20 @@
+ import { useInfiniteQuery } from "@tanstack/react-query";
+ 
+ import { getFeed } from "../api/social";
++import { ShortsShelf } from "../components/video/ShortsShelf";
+ import { VideoGrid } from "../components/video/VideoGrid";
+ import styles from "./Page.module.css";
+ 
+ export function HomePage() {
+   const query = useInfiniteQuery({
+-    queryKey: ["feed"],
+-    queryFn: ({ pageParam }) => getFeed(pageParam),
++    queryKey: ["feed", "videos"],
++    queryFn: ({ pageParam }) => getFeed(pageParam, "videos"),
+     initialPageParam: null as string | null,
+     getNextPageParam: (last) => last.next_cursor,
+   });
+   return (
+     <div className={styles.content}>
++      <ShortsShelf />
+       <VideoGrid query={query} empty="Здесь пока нет видео. Загрузите первое!" />
+     </div>
+   );
+diff --git a/frontend/src/pages/SearchPage.tsx b/frontend/src/pages/SearchPage.tsx
+index 1ceee7a..474210a 100644
+--- a/frontend/src/pages/SearchPage.tsx
++++ b/frontend/src/pages/SearchPage.tsx
+@@ -2,7 +2,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
+ import { useSearchParams } from "react-router";
+ 
+ import { search } from "../api/social";
+-import { CompactVideoCard, CompactVideoListSkeleton } from "../components/video/VideoCard";
++import { SearchResultCard, SearchResultsSkeleton } from "../components/video/VideoCard";
++import cardStyles from "../components/video/VideoCard.module.css";
+ import styles from "./Page.module.css";
+ 
+ export function SearchPage() {
+@@ -21,14 +22,14 @@ export function SearchPage() {
+ 
+   return (
+     <div className={styles.narrow}>
+-      {query.isPending && <CompactVideoListSkeleton />}
++      {query.isPending && <SearchResultsSkeleton />}
+       {query.isError && <p className={styles.notice}>Не удалось выполнить поиск.</p>}
+       {query.isSuccess && videos.length === 0 && (
+         <p className={styles.notice}>По запросу «{q}» ничего не найдено.</p>
+       )}
+-      <div className={styles.list}>
++      <div className={cardStyles.results}>
+         {videos.map((v) => (
+-          <CompactVideoCard key={v.id} video={v} />
++          <SearchResultCard key={v.id} video={v} />
+         ))}
+       </div>
+       {query.hasNextPage && (
+diff --git a/frontend/src/pages/ShortsPage.module.css b/frontend/src/pages/ShortsPage.module.css
+new file mode 100644
+index 0000000..97804ac
+--- /dev/null
++++ b/frontend/src/pages/ShortsPage.module.css
+@@ -0,0 +1,131 @@
++/* One Short per screen; the page snaps from one to the next. */
++.feed {
++  height: calc(100dvh - 56px);
++  overflow-y: auto;
++  scroll-snap-type: y mandatory;
++  overscroll-behavior: contain;
++}
++
++.slide {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  height: calc(100dvh - 56px);
++  padding: 16px;
++  scroll-snap-align: start;
++  scroll-snap-stop: always;
++}
++
++.short {
++  display: flex;
++  gap: 16px;
++  align-items: flex-end;
++  height: 100%;
++}
++
++.frame {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  height: 100%;
++  max-height: 100%;
++  aspect-ratio: 9 / 16;
++  overflow: hidden;
++  border-radius: 12px;
++  background: #000;
++  color: #fff;
++}
++
++.frame > * {
++  width: 100%;
++  height: 100%;
++}
++
++.loading {
++  background: var(--skeleton);
++}
++
++.cover {
++  object-fit: cover;
++}
++
++.info {
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++  width: 300px;
++  padding-bottom: 8px;
++}
++
++.title {
++  margin: 0;
++  font-size: 18px;
++  line-height: 24px;
++  font-weight: 600;
++  overflow-wrap: anywhere;
++}
++
++.channel {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 12px;
++  align-items: center;
++}
++
++.channelLink {
++  display: inline-flex;
++  gap: 8px;
++  align-items: center;
++  font-weight: 500;
++}
++
++.actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++  align-items: center;
++}
++
++.comments {
++  display: inline-flex;
++  align-items: center;
++  height: 36px;
++  padding: 0 16px;
++  border-radius: var(--radius-pill);
++  background: var(--chip);
++  font-weight: 500;
++}
++
++.comments:hover {
++  background: var(--active);
++}
++
++.notice {
++  padding: 48px 24px;
++  color: var(--text-secondary);
++  text-align: center;
++}
++
++/* Narrow screens: the info goes under the video, the video takes the width. */
++@media (max-width: 900px) {
++  .slide {
++    padding: 8px 0;
++  }
++
++  .short {
++    flex-direction: column;
++    align-items: stretch;
++    width: min(100%, calc((100dvh - 56px - 16px) * 9 / 16));
++  }
++
++  .frame {
++    width: 100%;
++    height: auto;
++    border-radius: 0;
++  }
++
++  .info {
++    width: auto;
++    padding: 0 12px 8px;
++  }
++}
+diff --git a/frontend/src/pages/ShortsPage.tsx b/frontend/src/pages/ShortsPage.tsx
+new file mode 100644
+index 0000000..6a12de7
+--- /dev/null
++++ b/frontend/src/pages/ShortsPage.tsx
+@@ -0,0 +1,171 @@
++import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
++import { useEffect, useRef, useState } from "react";
++import { Link, useNavigate, useParams } from "react-router";
++
++import { ApiError } from "../api/client";
++import { getFeed, type VideoCard } from "../api/social";
++import { getVideo, recordView, videoKeys } from "../api/videos";
++import { Player } from "../components/player/Player";
++import { SubscribeButton } from "../components/social/SubscribeButton";
++import { VideoActions } from "../components/social/VideoActions";
++import { Avatar } from "../components/ui/Avatar";
++import { watchUrl } from "../components/video/VideoCard";
++import { NotFoundPage } from "./StatusPages";
++import styles from "./ShortsPage.module.css";
++
++const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++/**
++ * /shorts and /shorts/:id (SHORT-*): a vertical feed, one Short per screen, scroll or swipe to
++ * the next. Only the Short on screen loads its player; the URL follows it.
++ */
++export function ShortsPage() {
++  const { id } = useParams();
++  const navigate = useNavigate();
++  const feed = useInfiniteQuery({
++    queryKey: ["feed", "shorts"],
++    queryFn: ({ pageParam }) => getFeed(pageParam, "shorts"),
++    initialPageParam: null as string | null,
++    getNextPageParam: (last) => last.next_cursor,
++  });
++  // The Short opened by link stays first: the URL then follows scrolling without reordering.
++  const [startId] = useState(id);
++  const [active, setActive] = useState<string | undefined>(id);
++
++  if (startId && !UUID_RE.test(startId)) return <NotFoundPage />;
++  const listed = feed.data?.pages.flatMap((p) => p.items) ?? [];
++  const ids = startId
++    ? [startId, ...listed.map((v) => v.id).filter((v) => v !== startId)]
++    : listed.map((v) => v.id);
++  const cards = new Map<string, VideoCard>(listed.map((v) => [v.id, v]));
++
++  if (feed.isPending && !startId) return <p className={styles.notice}>Загрузка…</p>;
++  if (!ids.length) {
++    return (
++      <p className={styles.notice}>
++        Shorts пока нет. Загрузите вертикальное видео до 3 минут — оно появится здесь.
++      </p>
++    );
++  }
++
++  return (
++    <div className={styles.feed} aria-label="Shorts">
++      {ids.map((vid, i) => (
++        <ShortSlide
++          key={vid}
++          id={vid}
++          card={cards.get(vid)}
++          active={(active ?? ids[0]) === vid}
++          onVisible={() => {
++            setActive(vid);
++            if (vid !== id) navigate(`/shorts/${vid}`, { replace: true });
++            if (i >= ids.length - 2 && feed.hasNextPage && !feed.isFetchingNextPage) {
++              void feed.fetchNextPage();
++            }
++          }}
++        />
++      ))}
++    </div>
++  );
++}
++
++function ShortSlide({
++  id,
++  card,
++  active,
++  onVisible,
++}: {
++  id: string;
++  card: VideoCard | undefined;
++  active: boolean;
++  onVisible: () => void;
++}) {
++  const ref = useRef<HTMLElement>(null);
++  const visibleRef = useRef(onVisible);
++  useEffect(() => {
++    visibleRef.current = onVisible; // the observer always calls the latest callback
++  });
++
++  useEffect(() => {
++    const el = ref.current;
++    if (!el || typeof IntersectionObserver === "undefined") return;
++    const io = new IntersectionObserver(
++      ([entry]) => entry?.isIntersecting && visibleRef.current(),
++      { threshold: 0.6 },
++    );
++    io.observe(el);
++    return () => io.disconnect();
++  }, []);
++
++  return (
++    <section ref={ref} className={styles.slide} aria-label={card?.title ?? "Shorts"}>
++      {active ? (
++        <ActiveShort id={id} />
++      ) : (
++        <div className={styles.frame}>
++          {card?.thumbnail_url && <img className={styles.cover} src={card.thumbnail_url} alt="" />}
++        </div>
++      )}
++    </section>
++  );
++}
++
++function ActiveShort({ id }: { id: string }) {
++  const viewedRef = useRef(false);
++  const video = useQuery({
++    queryKey: videoKeys.one(id),
++    queryFn: () => getVideo(id),
++    retry: (count, e) => !(e instanceof ApiError && e.status < 500) && count < 2,
++  });
++  if (video.error instanceof ApiError && video.error.status === 404) {
++    return <div className={styles.frame}>Видео недоступно</div>;
++  }
++  if (!video.data) return <div className={`${styles.frame} ${styles.loading}`} aria-busy="true" />;
++  const v = video.data;
++  return (
++    <div className={styles.short}>
++      <div className={styles.frame}>
++        {v.hls_url ? (
++          <Player
++            src={v.hls_url}
++            poster={v.thumbnail_url}
++            title={v.title}
++            vertical
++            onPlaybackStart={() => {
++              if (viewedRef.current) return;
++              viewedRef.current = true; // once per slide view; the API dedupes per day (SOC-09)
++              void recordView(v.id).catch(() => undefined);
++            }}
++          />
++        ) : (
++          <span>Видео недоступно</span>
++        )}
++      </div>
++      <div className={styles.info}>
++        <h1 className={styles.title}>{v.title}</h1>
++        <div className={styles.channel}>
++          <Link to={`/@${v.channel.handle}`} className={styles.channelLink}>
++            <Avatar
++              title={v.channel.title}
++              seed={v.channel.id}
++              src={v.channel.avatar_url}
++              size={32}
++            />
++            <span>{v.channel.title}</span>
++          </Link>
++          <SubscribeButton
++            handle={v.channel.handle}
++            channelId={v.channel.id}
++            subscribed={v.viewer_subscribed}
++          />
++        </div>
++        <div className={styles.actions}>
++          <VideoActions video={v} />
++          <Link to={watchUrl(v.id)} className={styles.comments}>
++            Комментарии ({v.comments_count})
++          </Link>
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/frontend/src/pages/StatusPages.tsx b/frontend/src/pages/StatusPages.tsx
+index 1c3a9d9..c56190f 100644
+--- a/frontend/src/pages/StatusPages.tsx
++++ b/frontend/src/pages/StatusPages.tsx
+@@ -1,4 +1,6 @@
+-import { Link } from "react-router";
++import { Link, useParams } from "react-router";
++
++import { NAVIGATOR } from "../components/layout/navigator";
+ 
+ import styles from "./Page.module.css";
+ 
+@@ -23,3 +25,22 @@ export function ComingSoonPage({ title }: { title: string }) {
+     </div>
+   );
+ }
++
++/** «Навигатор» sections (Музыка, Фильмы, …): present in the menu, no content yet. */
++export function EmptySectionPage() {
++  const { section } = useParams();
++  const item = NAVIGATOR.find((n) => n.slug === section);
++  if (!item) return <NotFoundPage />;
++  return (
++    <div className={styles.empty}>
++      <item.icon width={64} height={64} aria-hidden="true" />
++      <h1 className={styles.emptyTitle}>{item.label}</h1>
++      <p className={styles.emptyText}>
++        В этом разделе пока нет контента. Загляните на главную — там уже есть что посмотреть.
++      </p>
++      <Link to="/" className={styles.button}>
++        На главную
++      </Link>
++    </div>
++  );
++}
