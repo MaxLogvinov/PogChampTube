@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core import pagination, policies
 from app.core.errors import AppError, Conflict, Forbidden, NotFound
@@ -80,6 +81,7 @@ class AuditOut(BaseModel):
     actor: ChannelBrief | None
     target_type: str
     target_id: uuid.UUID
+    target_channel: ChannelBrief | None  # for actions on a user
     reason: str
     details: dict[str, object]
     created_at: datetime
@@ -361,9 +363,13 @@ async def audit_log(
     _require(policies.can_view_audit_log(actor))  # MOD-07: moderators get 403
     after = pagination.decode(cursor)
     async with db.begin():
+        target = aliased(Channel)
         q = (
-            select(AuditEntry, Channel)
+            select(AuditEntry, Channel, target)
             .outerjoin(Channel, Channel.id == AuditEntry.actor_id)
+            .outerjoin(
+                target, and_(AuditEntry.target_type == "user", target.id == AuditEntry.target_id)
+            )
             .order_by(AuditEntry.created_at.desc(), AuditEntry.id.desc())
         )
         if after:
@@ -381,11 +387,12 @@ async def audit_log(
                 actor=channel_brief(ch) if ch else None,
                 target_type=e.target_type,
                 target_id=e.target_id,
+                target_channel=channel_brief(tc) if tc else None,
                 reason=e.reason,
                 details=e.details,
                 created_at=e.created_at,
             )
-            for e, ch in rows[:limit]
+            for e, ch, tc in rows[:limit]
         ]
         last = rows[limit - 1][0] if len(rows) > limit else None
         return pagination.Page(

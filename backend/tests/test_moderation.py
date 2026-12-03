@@ -194,6 +194,10 @@ async def test_ban_kills_sessions_and_unban_restores_login(make_client: Make) ->
     assert (await mod.post("/api/v1/moderation/users/victim/unban", json={})).status_code == 200
     assert (await make_client().post("/api/v1/auth/login", json=login)).status_code == 200
     assert [r.action for r in await audit_rows()] == ["ban_user", "unban_user"]
+    admin, _ = await staff(make_client, "boss", "admin")
+    log = (await admin.get("/api/v1/admin/audit")).json()["items"]
+    assert [e["target_channel"]["handle"] for e in log] == ["victim", "victim"]
+    assert log[1]["reason"] == "spam bot" and log[0]["actor"]["handle"] == "mod"
 
 
 async def test_ban_matrix(make_client: Make) -> None:
