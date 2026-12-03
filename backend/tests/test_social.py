@@ -506,15 +506,17 @@ async def test_viewable_clause_matches_can_view_video(make_client: Make) -> None
             ["public", "unlisted", "private"],
             ["uploading", "processing", "ready", "failed"],
             ["ok", "hidden"],
+            [False, True],  # open report: its own axis, every cell both ways (pentest F1)
         )
     )
     ids = [
-        await make_video(oid, f"{v}-{s}-{m}", visibility=v, status=s, moderation=m)
-        for v, s, m in combos
+        await make_video(oid, f"{v}-{s}-{m}-{r}", visibility=v, status=s, moderation=m)
+        for v, s, m, r in combos
     ]
     for vid in ids:
         await sql("INSERT INTO video_access (video_id, user_id) VALUES (:v, :u)", v=vid, u=friend)
-    reported = set(ids[::2])  # MOD-08: an open report opens private videos to staff
+    # MOD-08: an open report opens private videos to staff.
+    reported = {vid for vid, (*_, r) in zip(ids, combos, strict=True) if r}
     for vid in reported:
         await sql(
             "INSERT INTO reports (id, video_id, reporter_id, reason) "

@@ -48,7 +48,8 @@ def can_view_video(
     """Metadata / watch page (VIS matrix).
 
     - owner: always (sees status, failures and moderation marks of their own videos);
-    - staff: anything that is hidden or not ready; private only when reported;
+    - staff: public/unlisted in any state; private only with an open report or once hidden
+      by moderation (to review and restore it) — never someone's private draft (MOD-08);
     - everyone else: ready + not hidden + (public | unlisted | allowlisted private).
     """
     if is_owner(actor, video):
@@ -56,10 +57,8 @@ def can_view_video(
     ready = video.status == VideoStatus.ready
     hidden = video.moderation_state == ModerationState.hidden
     if is_staff(actor):
-        if hidden or not ready:
-            return True
         if video.visibility == VideoVisibility.private:
-            return has_open_report
+            return has_open_report or hidden
         return True
     if not ready or hidden:
         return False
@@ -123,9 +122,8 @@ def viewable_videos_clause(actor: User | None) -> ColumnElement[bool]:
             select(Report.id).where(Report.video_id == Video.id, Report.status == ReportStatus.open)
         )
         staff_sees = or_(
-            Video.moderation_state == ModerationState.hidden,
-            Video.status != VideoStatus.ready,
             Video.visibility != VideoVisibility.private,
+            Video.moderation_state == ModerationState.hidden,
             reported,
         )
         return or_(Video.channel_id == actor.id, staff_sees)

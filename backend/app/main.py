@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.core.config import get_settings
 from app.core.csrf import CSRFMiddleware
 from app.core.errors import install_error_handlers
+from app.core.nul_guard import NulGuardMiddleware
 from app.modules.auth.router import router as auth_router
 from app.modules.channels.router import router as channels_router
 from app.modules.comments.router import router as comments_router
@@ -35,6 +36,7 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
     install_error_handlers(app)
+    app.add_middleware(NulGuardMiddleware)
     app.add_middleware(CSRFMiddleware, allowed_origin=get_settings().public_origin)
     app.include_router(health_router)
     app.include_router(media_auth_router)

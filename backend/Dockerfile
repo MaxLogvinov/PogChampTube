@@ -22,6 +22,10 @@ RUN uv sync --frozen --no-install-project
 
 # --- common runtime: non-root, no build tools ---
 FROM python-base AS runtime
+# OS security fixes released after the base image (pentest F5: e.g. libzstd).
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 COPY --from=deps /opt/venv /opt/venv
