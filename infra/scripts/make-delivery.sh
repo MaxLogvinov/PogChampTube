@@ -44,6 +44,7 @@ done
 import os
 import subprocess
 import sys
+import time
 import zipfile
 
 base, out = sys.argv[1], sys.argv[2]
@@ -58,8 +59,11 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name in files:
             path = os.path.join(root, name)
             rel = os.path.relpath(path, repo).replace(os.sep, "/")
-            info = zipfile.ZipInfo("pogchamptube/" + rel)
+            info = zipfile.ZipInfo("pogchamptube/" + rel, time.localtime(os.path.getmtime(path))[:6])
             info.compress_type = zipfile.ZIP_DEFLATED
+            # Made on Windows, Python marks entries as DOS ones and unzip then ignores the Unix
+            # mode: deploy.sh lost its exec bit (found by the clean-VM run). Mark them Unix.
+            info.create_system = 3
             info.external_attr = (0o100755 if rel in executable else 0o100644) << 16
             with open(path, "rb") as f:
                 z.writestr(info, f.read())
