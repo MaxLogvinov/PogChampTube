@@ -121,4 +121,8 @@ async def test_no_state_changing_get_endpoints(client: httpx.AsyncClient) -> Non
         "/api/v1/feed",
         "/api/v1/search",
         "/api/v1/images/{image_id}",
+        "/api/v1/moderation/queue",
+        "/api/v1/moderation/hidden",
+        "/api/v1/moderation/users/{handle}",
+        "/api/v1/admin/audit",
     }

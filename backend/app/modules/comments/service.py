@@ -13,6 +13,8 @@ from app.core import pagination, policies
 from app.core.errors import AppError, NotFound
 from app.modules.auth.schemas import ChannelBrief
 from app.modules.comments.models import Comment
+from app.modules.moderation import audit
+from app.modules.moderation.models import ModerationAction
 from app.modules.users.models import Channel, User
 from app.modules.videos import service as videos
 from app.modules.videos.models import Video
@@ -183,6 +185,10 @@ async def delete_comment(db: AsyncSession, actor: User, comment_id: uuid.UUID) -
             .returning(Comment.id)
             .execution_options(synchronize_session=False)
         )
+        if deleted is not None and policies.is_staff(actor) and actor.id != comment.user_id:
+            audit.record(
+                db, actor, ModerationAction.delete_comment, "comment", comment.id
+            )  # CMT-07
         if deleted is not None:
             await db.execute(
                 update(Video)

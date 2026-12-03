@@ -13,6 +13,7 @@ from sqlalchemy.orm import raiseload
 
 from app.core import policies, storage
 from app.core.config import get_settings
+from app.modules.moderation.models import Report, ReportStatus
 from app.modules.users.models import User
 from app.modules.videos.models import Video, VideoAccess
 
@@ -55,7 +56,19 @@ async def authorize(db: AsyncSession, actor: User | None, original_uri: str) -> 
             )
             is not None
         )
-        if not policies.can_play_video(actor, video, is_allowed=is_allowed, has_open_report=False):
+        # Only staff need the report lookup (private videos under review): keep the hot path
+        # (every HLS segment of every viewer) at the queries it already had.
+        has_report = policies.is_staff(actor) and (
+            await db.scalar(
+                select(Report.id)
+                .where(Report.video_id == video_id, Report.status == ReportStatus.open)
+                .limit(1)
+            )
+            is not None
+        )
+        if not policies.can_play_video(
+            actor, video, is_allowed=is_allowed, has_open_report=has_report
+        ):
             return None
         key = f"v/{video_id}/{rest}"
         # A custom thumbnail is servable only while it is the current one.

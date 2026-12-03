@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import policies, storage
 from app.core.config import get_settings
 from app.core.errors import AppError, Conflict, NotFound
+from app.modules.moderation import audit
+from app.modules.moderation.models import ModerationAction, Report, ReportStatus
 from app.modules.reactions.models import VideoReaction
 from app.modules.subscriptions.models import Subscription
 from app.modules.users.models import Channel, User
@@ -102,7 +104,12 @@ async def _is_allowed(db: AsyncSession, actor: User | None, video: Video) -> boo
 
 
 async def _has_open_report(db: AsyncSession, video: Video) -> bool:
-    return False  # reports arrive in stage 6 (moderation)
+    found = await db.scalar(
+        select(Report.id)
+        .where(Report.video_id == video.id, Report.status == ReportStatus.open)
+        .limit(1)
+    )
+    return found is not None
 
 
 def _to_out(
@@ -265,6 +272,9 @@ async def get_video(db: AsyncSession, actor: User | None, video_id: uuid.UUID) -
         can_view, can_play = await access(db, actor, video)
         if not can_view:
             raise NotFound()
+        if actor is not None and policies.staff_view_is_audited(actor, video):
+            # Staff opened someone's private or hidden video: leave a trace (MOD-08).
+            audit.record(db, actor, ModerationAction.view_video, "video", video.id)
         reaction, subscribed = None, False
         if actor is not None:
             reaction = await db.scalar(
