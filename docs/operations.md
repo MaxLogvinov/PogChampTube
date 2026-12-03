@@ -123,5 +123,6 @@ git pull
 | Изменения не сохраняются, ответ 403 `csrf_failed` | Сайт открыт не по тому адресу, с которым развёрнут (`PUBLIC_ORIGIN` в `.env`). Открыть по нему или переразвернуть: `./deploy.sh --host <адрес>`. |
 | `bootstrap-admin` завершился с ошибкой, api не стартует | Нет `ADMIN_EMAIL`/`ADMIN_PASSWORD` в `.env` (старый `.env` и запуск через `docker compose up` вместо `deploy.sh`) или `ADMIN_EMAIL` занят обычным пользователем. Запустить `./deploy.sh` или поменять `ADMIN_EMAIL`. |
 | Тесты бэкенда: нет базы `pogchamptube_test` | Стенд развёрнут до этапа 3. Создать один раз вручную: SQL в `infra/postgres/init-roles.sh`. |
+| e2e падает на регистрации, на странице «Слишком много попыток» | Лимит nginx на вход и регистрацию (5 в минуту, запас 10) — защита от перебора. Каждый прогон регистрирует 3 аккаунта; между частыми прогонами подождите минуту. |
 | e2e на Windows/macOS не достучаться до стенда | `infra/scripts/e2e.sh` использует host-сеть Docker: в Docker Desktop включить Settings → Resources → Network → host networking. |
 | Кончается место на диске | `docker system df`. Старые образы — `docker image prune`. Исходники видео удаляются после обработки, HLS — при удалении видео. |
