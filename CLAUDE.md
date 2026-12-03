@@ -72,6 +72,8 @@ docker compose up -d --build --wait nginx api worker   # пересобрать 
 docker compose --profile test run --rm --build tests   # тесты бэкенда (реальные Postgres и Garage)
 docker compose --profile test run --rm --no-deps tests sh -c "ruff check . && ruff format --check . && mypy app scripts tests"
 infra/scripts/smoke.sh https://127.0.0.1      # smoke инфраструктуры через nginx
+docker compose --profile seed run --rm seed   # демо-данные (идемпотентно; deploy.sh делает сам, --no-seed — пропустить)
+infra/scripts/e2e.sh                          # Playwright e2e против стенда (создаёт тестовые аккаунты e2e_*/own_*/frd_*)
 # фронт: node_modules ставятся в Linux-контейнере (npm 11), проверки там же
 docker run --rm -v "$PWD/frontend:/app" -w /app node:24.22.2-alpine sh -c "npm ci && npm run lint && npm run typecheck && npm test"
 ```

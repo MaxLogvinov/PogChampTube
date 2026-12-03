@@ -241,3 +241,49 @@ def master_playlist(entries: list[tuple[Variant, int, int]]) -> str:
         lines.append(f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={w}x{h},NAME="{v.name}"')
         lines.append(f"{v.name}/index.m3u8")
     return "\n".join(lines) + "\n"
+
+
+# --- demo content (scripts/seed.py): generated locally, never from user input ---
+
+DEMO_PATTERNS = {
+    "testsrc2": "testsrc2=size=1280x720:rate=25",
+    "bars": "smptehdbars=size=1280x720:rate=25",
+    "mandelbrot": "mandelbrot=size=1280x720:rate=25",
+    "life": "life=size=1280x720:rate=25:mold=10:ratio=0.1:death_color=#202040:life_color=#40c0ff",
+    "rgb": "rgbtestsrc=size=1280x720:rate=25",
+    "gradient": "gradients=size=1280x720:rate=25:speed=0.02",
+}
+DEMO_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+
+async def generate_demo_video(
+    dest: Path, *, pattern: str, caption: str, hue: int, tone_hz: int, duration_s: int
+) -> None:
+    """A synthetic test-pattern clip with a caption and a sine tone. Only lavfi generators
+    (no input file, no protocol access), so nothing untrusted is decoded here. The caption
+    goes through a text file with expansion off: no filter-graph escaping to get wrong.
+    lavfi is the one input format outside FORMAT_WHITELIST: the graph is built only from the
+    constants above and integers, and the protocol whitelist still applies."""
+    caption_file = dest.with_suffix(".txt")
+    caption_file.write_text(caption, encoding="utf-8")
+    video = (
+        f"{DEMO_PATTERNS[pattern]},hue=h={int(hue)},"
+        f"drawtext=fontfile={DEMO_FONT}:textfile={caption_file}:expansion=none:fontsize=52:"
+        "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=24:"
+        "x=(w-text_w)/2:y=h-text_h-80"
+    )
+    try:
+        await run(
+            [
+                "ffmpeg", "-nostdin", "-y", "-v", "error",
+                "-protocol_whitelist", "file,pipe", "-f", "lavfi", "-i", video,
+                "-protocol_whitelist", "file,pipe", "-f", "lavfi",
+                "-i", f"sine=frequency={int(tone_hz)}:sample_rate=48000",
+                "-t", str(int(duration_s)), "-shortest",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(dest),
+            ],
+            timeout_s=120,
+        )  # fmt: skip
+    finally:
+        caption_file.unlink(missing_ok=True)

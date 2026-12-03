@@ -140,11 +140,14 @@ validate_host() {
 rand_hex() { openssl rand -hex "$1"; }
 
 ADMIN_CREATED=0
+DEMO_CREATED=0
 
 # Keys added in later versions that are safe to add to an existing .env (not tied to volumes).
 append_missing_env_keys() {
     [ -n "$(env_value ADMIN_EMAIL)" ] || { echo "ADMIN_EMAIL=admin@pogchamptube.local" >>.env; ADMIN_CREATED=1; }
     [ -n "$(env_value ADMIN_PASSWORD)" ] || { echo "ADMIN_PASSWORD=$(rand_hex 12)" >>.env; ADMIN_CREATED=1; }
+    [ -n "$(env_value DEMO_PASSWORD)" ] || { echo "DEMO_PASSWORD=$(rand_hex 8)" >>.env; DEMO_CREATED=1; }
+    [ -n "$(env_value DEMO_MODERATOR_PASSWORD)" ] || { echo "DEMO_MODERATOR_PASSWORD=$(rand_hex 8)" >>.env; DEMO_CREATED=1; }
     chmod 600 .env
 }
 
@@ -198,10 +201,16 @@ VIEW_KEY_SECRET=$(rand_hex 32)
 # First admin (ADM-01): created once by the bootstrap-admin service, never reset.
 ADMIN_EMAIL=admin@pogchamptube.local
 ADMIN_PASSWORD=$(rand_hex 12)
+
+# Demo accounts created by the seed service (--no-seed skips them). The demo moderator has
+# its own password: handing out the demo login must not hand out moderation rights.
+DEMO_PASSWORD=$(rand_hex 8)
+DEMO_MODERATOR_PASSWORD=$(rand_hex 8)
 EOF
     )
     chmod 600 .env
     ADMIN_CREATED=1
+    DEMO_CREATED=1
 }
 
 generate_cert() {
@@ -251,7 +260,8 @@ seed() {
         log "Skipping demo data (--no-seed)"
         return
     fi
-    log "Demo data: not available yet (stage 7)"
+    log "Loading demo data: 6 accounts, 21 videos through the real pipeline (a few minutes)"
+    docker_cmd compose --profile seed run --rm seed
 }
 
 main() {
@@ -271,6 +281,18 @@ main() {
         # Printed only when generated; the credentials also stay in .env (chmod 600).
         printf '\n\033[1;33mAdmin account (shown once; also stored in .env):\033[0m\n'
         printf '  email:    %s\n  password: %s\n' "$(env_value ADMIN_EMAIL)" "$(env_value ADMIN_PASSWORD)"
+    fi
+    if [ "$SEED" -eq 1 ]; then
+        printf '\n\033[1;33mDemo accounts\033[0m (anna, boris, vera, gleb, dina):\n'
+        printf '  email:    <name>@demo.pogchamptube.local, e.g. anna@demo.pogchamptube.local\n'
+        printf '  demo moderator: moderator@demo.pogchamptube.local (separate password)\n'
+        if [ "$DEMO_CREATED" -eq 1 ]; then
+            printf '  password:           %s\n' "$(env_value DEMO_PASSWORD)"
+            printf '  moderator password: %s\n' "$(env_value DEMO_MODERATOR_PASSWORD)"
+            printf '  (shown once; also stored in .env as DEMO_PASSWORD / DEMO_MODERATOR_PASSWORD)\n'
+        else
+            printf '  passwords: DEMO_PASSWORD / DEMO_MODERATOR_PASSWORD in .env\n'
+        fi
     fi
 }
 
