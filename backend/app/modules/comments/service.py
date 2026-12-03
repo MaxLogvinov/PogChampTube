@@ -185,7 +185,7 @@ async def delete_comment(db: AsyncSession, actor: User, comment_id: uuid.UUID) -
             .returning(Comment.id)
             .execution_options(synchronize_session=False)
         )
-        if deleted is not None and policies.is_staff(actor) and actor.id != comment.user_id:
+        if deleted is not None and policies.comment_deletion_is_moderation(actor, comment, video):
             audit.record(
                 db, actor, ModerationAction.delete_comment, "comment", comment.id
             )  # CMT-07

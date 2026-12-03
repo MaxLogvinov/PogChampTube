@@ -2,8 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 
-import { hideVideo, isStaff, moderationKeys, restoreVideo } from "../../api/moderation";
-import { type Video, videoKeys } from "../../api/videos";
+import { hideVideo, isStaff, restoreVideo } from "../../api/moderation";
+import type { Video } from "../../api/videos";
 import { useMe } from "../../hooks/useAuth";
 import { ShieldIcon } from "../ui/icons";
 import styles from "./Moderation.module.css";
@@ -18,8 +18,8 @@ export function StaffVideoBar({ video }: { video: Video }) {
   const hidden = video.moderation_state === "hidden";
   const refresh = () => {
     setOpen(false);
-    void qc.invalidateQueries({ queryKey: videoKeys.one(video.id) });
-    void qc.invalidateQueries({ queryKey: moderationKeys.all });
+    // The video appears in / disappears from every list: refresh all cached queries.
+    void qc.invalidateQueries();
   };
   return (
     <div className={styles.staffBar} role="region" aria-label="Модерация">

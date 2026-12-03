@@ -106,6 +106,8 @@ async def test_no_state_changing_get_endpoints(client: httpx.AsyncClient) -> Non
         "/healthz",
         "/readyz",
         "/api/v1/auth/me",
+        # Writes one `view_video` audit row for staff on private/hidden videos (MOD-08),
+        # deduplicated per 10 minutes: an access log, not a state change.
         "/api/v1/videos/{video_id}",
         "/api/v1/videos/{video_id}/access",
         "/api/v1/videos/{video_id}/comments",

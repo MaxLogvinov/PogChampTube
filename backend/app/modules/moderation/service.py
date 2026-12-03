@@ -154,20 +154,34 @@ async def queue(db: AsyncSession, actor: User) -> list[QueueItem]:
             .group_by(Report.video_id, Report.reason)
         ):
             by_reason.setdefault(vid, {})[reason] = n
-        details: dict[uuid.UUID, list[str]] = {}
-        for vid, text_ in await db.execute(
-            select(Report.video_id, Report.details)
+        # The 3 latest comments per video, cut in SQL (not every report text in memory).
+        latest = (
+            select(
+                Report.video_id,
+                Report.details,
+                func.row_number()
+                .over(partition_by=Report.video_id, order_by=Report.created_at.desc())
+                .label("n"),
+            )
             .where(
                 Report.status == ReportStatus.open, Report.video_id.in_(ids), Report.details != ""
             )
-            .order_by(Report.created_at.desc())
+            .subquery()
+        )
+        details: dict[uuid.UUID, list[str]] = {}
+        for vid, text_ in await db.execute(
+            select(latest.c.video_id, latest.c.details).where(latest.c.n <= 3).order_by(latest.c.n)
         ):
-            if len(details.setdefault(vid, [])) < 3:
-                details[vid].append(text_)
+            details.setdefault(vid, []).append(text_)
         found = {v.id: v for v in (await db.scalars(select(Video).where(Video.id.in_(ids)))).all()}
         return [
             QueueItem(
-                video=video_card(found[vid], can_play=True),
+                video=video_card(
+                    found[vid],
+                    can_play=policies.can_play_video(
+                        actor, found[vid], is_allowed=False, has_open_report=True
+                    ),
+                ),
                 moderation_state=found[vid].moderation_state,
                 open_reports=count,
                 reasons=by_reason.get(vid, {}),
@@ -190,7 +204,13 @@ async def hidden_videos(db: AsyncSession, actor: User) -> list[VideoCard]:
                 .limit(QUEUE_LIMIT)
             )
         ).all()
-        return [video_card(v, can_play=True) for v in rows]
+        return [
+            video_card(
+                v,
+                can_play=policies.can_play_video(actor, v, is_allowed=False, has_open_report=False),
+            )
+            for v in rows
+        ]
 
 
 async def _close_reports(
@@ -206,20 +226,25 @@ async def _close_reports(
     return len(closed.all())
 
 
+async def _moderatable_video(db: AsyncSession, actor: User, video_id: uuid.UUID) -> Video:
+    """The video, locked, if the actor may moderate it; 404 otherwise (invariant 2)."""
+    video = await db.scalar(select(Video).where(Video.id == video_id).with_for_update(of=Video))
+    if video is None or not policies.can_moderate_video(
+        actor, video, has_open_report=await videos.has_open_report(db, video)
+    ):
+        raise NotFound()
+    return video
+
+
 async def _set_moderation(
     db: AsyncSession, actor: User, video_id: uuid.UUID, state: ModerationState, reason: str
 ) -> None:
     _require(policies.can_moderate(actor))
     async with db.begin():
-        video = await db.get(Video, video_id)
-        if video is None:
-            raise NotFound()
-        await db.execute(
-            update(Video)
-            .where(Video.id == video_id)
-            .values(moderation_state=state)
-            .execution_options(synchronize_session=False)
-        )
+        video = await _moderatable_video(db, actor, video_id)
+        if video.moderation_state == state:
+            return  # already so: nothing to do, nothing to audit
+        video.moderation_state = state  # the row is locked: no lost update
         if state == ModerationState.hidden:
             resolved = await _close_reports(db, actor, video_id, ReportStatus.resolved)  # MOD-03
             audit.record(
@@ -249,8 +274,7 @@ async def reject_reports(db: AsyncSession, actor: User, video_id: uuid.UUID, rea
     """The reports are unfounded: close them without touching the video (MOD-05)."""
     _require(policies.can_moderate(actor))
     async with db.begin():
-        if await db.get(Video, video_id) is None:
-            raise NotFound()
+        await _moderatable_video(db, actor, video_id)
         rejected = await _close_reports(db, actor, video_id, ReportStatus.rejected)
         audit.record(
             db,
@@ -267,13 +291,11 @@ async def reject_reports(db: AsyncSession, actor: User, video_id: uuid.UUID, rea
 # --- users: bans and roles ---
 
 
-async def _user_by_handle(db: AsyncSession, handle: str) -> User:
-    user = await db.scalar(
-        select(User)
-        .join(Channel, Channel.id == User.id)
-        .where(Channel.handle == handle.lower())
-        .execution_options(populate_existing=True)
-    )
+async def _user_by_handle(db: AsyncSession, handle: str, *, lock: bool = False) -> User:
+    q = select(User).join(Channel, Channel.id == User.id).where(Channel.handle == handle.lower())
+    if lock:  # a concurrent role change must not slip between the check and the update
+        q = q.with_for_update(of=User)
+    user = await db.scalar(q.execution_options(populate_existing=True))
     if user is None:
         raise NotFound()
     return user
@@ -300,16 +322,13 @@ async def set_banned(
 ) -> UserOut:
     _require(policies.can_moderate(actor))
     async with db.begin():
-        user = await _user_by_handle(db, handle)
+        user = await _user_by_handle(db, handle, lock=True)
         if user.id == actor.id:
             raise SelfAction()  # ADM-05
         _require(policies.can_ban(actor, user))  # MOD-06, ADM-05
-        await db.execute(
-            update(User)
-            .where(User.id == user.id)
-            .values(is_banned=banned)
-            .execution_options(synchronize_session=False)
-        )
+        if user.is_banned == banned:
+            return _user_out(actor, user)  # nothing changes, nothing to audit
+        user.is_banned = banned  # the row is locked (FOR UPDATE)
         if banned:  # every session dies at once (ADM-04)
             await db.execute(delete(Session).where(Session.user_id == user.id))
         audit.record(
@@ -320,25 +339,19 @@ async def set_banned(
             user.id,
             reason=reason,
         )
-        user.is_banned = banned
         return _user_out(actor, user)
 
 
 async def set_role(db: AsyncSession, actor: User, handle: str, data: RoleIn) -> UserOut:
     _require(policies.is_admin(actor))  # moderators: 403 (ADM-05)
     async with db.begin():
-        user = await _user_by_handle(db, handle)
+        user = await _user_by_handle(db, handle, lock=True)
         if user.id == actor.id:
             raise SelfAction()  # ADM-05
         _require(policies.can_change_role(actor, user, data.role))  # ADM-02, ADM-05
         previous = user.role
         if previous != data.role:
-            await db.execute(
-                update(User)
-                .where(User.id == user.id)
-                .values(role=data.role)
-                .execution_options(synchronize_session=False)
-            )
+            user.role = data.role  # the row is locked (FOR UPDATE)
             # New privileges (or fewer) apply from a fresh login (ADM-03).
             await db.execute(delete(Session).where(Session.user_id == user.id))
             audit.record(
@@ -350,7 +363,6 @@ async def set_role(db: AsyncSession, actor: User, handle: str, data: RoleIn) -> 
                 reason=data.reason,
                 details={"from": previous.value, "to": data.role.value},
             )
-        user.role = data.role
         return _user_out(actor, user)
 
 

@@ -24,24 +24,33 @@ log = logging.getLogger("bootstrap-admin")
 
 
 async def main() -> int:
-    email = os.environ.get("ADMIN_EMAIL", "").strip()
+    email = os.environ.get("ADMIN_EMAIL", "").strip().lower()  # as login normalises it
     password = os.environ.get("ADMIN_PASSWORD", "")
     if not email or len(password) < 12:
         log.error("ADMIN_EMAIL and ADMIN_PASSWORD (>= 12 chars) must be set")
         return 1
-    password_hash = await hash_password(password)
+    try:
+        return await _create(email, password)
+    finally:
+        await get_engine().dispose()
+
+
+async def _create(email: str, password: str) -> int:
     async with get_sessionmaker()() as db, db.begin():
-        if await db.scalar(select(User.id).where(User.email == email)):
+        role = await db.scalar(select(User.role).where(User.email == email))
+        if role == UserRole.admin:
             log.info("admin %s already exists; nothing to do", email)
             return 0
+        if role is not None:  # someone registered this address: never promote it silently
+            log.error("%s is a regular account, not an admin; set another ADMIN_EMAIL", email)
+            return 1
         handle = "admin"
         if await db.scalar(select(Channel.id).where(Channel.handle == handle)):
             handle = f"admin_{secrets.token_hex(3)}"
-        user = User(email=email, password_hash=password_hash, role=UserRole.admin)
+        user = User(email=email, password_hash=await hash_password(password), role=UserRole.admin)
         user.channel = Channel(handle=handle, title="Администратор")
         db.add(user)
     log.info("admin %s created with channel @%s", email, handle)
-    await get_engine().dispose()
     return 0
 
 

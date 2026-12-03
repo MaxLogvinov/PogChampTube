@@ -45,7 +45,7 @@ const ROLES = { user: "Пользователь", moderator: "Модератор
 export function ModerationPage() {
   const { data: me, isPending } = useMe();
   const [params, setParams] = useSearchParams();
-  if (isPending) return null;
+  if (isPending) return <p className={styles.page}>Загрузка…</p>;
   if (!me) return <Navigate to="/login?next=%2Fmoderation" replace />;
   if (!isStaff(me)) return <NotFoundPage />;
 
@@ -107,8 +107,8 @@ function useVideoAction() {
       }
       onDone={() => {
         setPending(null);
-        void qc.invalidateQueries({ queryKey: moderationKeys.all });
-        void qc.invalidateQueries({ queryKey: ["video", pending.video.id] });
+        // The video appears in / disappears from every list: refresh all cached queries.
+        void qc.invalidateQueries();
       }}
       onClose={() => setPending(null)}
     >
@@ -249,9 +249,13 @@ function Users({ me }: { me: Me }) {
           Найти
         </button>
       </form>
-      {user.isFetching && <p className={styles.muted}>Поиск…</p>}
-      {user.error instanceof ApiError && user.error.status === 404 && (
-        <p className={styles.muted}>Канал не найден.</p>
+      {user.isLoading && <p className={styles.muted}>Поиск…</p>}
+      {user.isError && (
+        <p className={styles.muted} role="alert">
+          {user.error instanceof ApiError && user.error.status === 404
+            ? "Канал не найден."
+            : "Не удалось загрузить пользователя."}
+        </p>
       )}
       {user.data && handle && (
         <UserCard user={user.data} handle={handle} isAdmin={me.role === "admin"} />

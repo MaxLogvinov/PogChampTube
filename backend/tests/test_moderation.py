@@ -303,14 +303,16 @@ async def test_audit_log_is_admin_only_and_paginated(make_client: Make) -> None:
     await owner.delete(f"/api/v1/comments/{c2}")
     assert len(await audit_rows("delete_comment")) == 1
 
-    for i in range(3):
-        await mod.post(f"/api/v1/moderation/videos/{vid}/hide", json={"reason": f"r{i}"})
+    for i, step in enumerate(["hide", "restore", "hide"]):
+        r = await mod.post(f"/api/v1/moderation/videos/{vid}/{step}", json={"reason": f"r{i}"})
+        assert r.status_code == 204
     assert (await mod.get("/api/v1/admin/audit")).status_code == 403
     page = (await admin.get("/api/v1/admin/audit?limit=2")).json()
     assert [e["reason"] for e in page["items"]] == ["r2", "r1"]
     assert page["items"][0]["actor"]["handle"] == "mod"
     rest = (await admin.get(f"/api/v1/admin/audit?limit=2&cursor={page['next_cursor']}")).json()
     assert [e["action"] for e in rest["items"]] == ["hide_video", "delete_comment"]
+    assert page["items"][1]["action"] == "restore_video"
     assert rest["next_cursor"] is None
 
 
@@ -347,3 +349,119 @@ async def test_create_admin_is_idempotent_and_never_resets_the_password(
     assert me["role"] == "admin" and me["channel"]["handle"] == "admin"
     monkeypatch.setenv("ADMIN_PASSWORD", "short")
     assert await create_admin.main() == 1
+
+
+async def test_create_admin_normalises_email_and_never_promotes_an_existing_user(
+    make_client: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review L2: login lowercases emails; an address taken by a user is an error, not a no-op.
+    from scripts import create_admin
+
+    monkeypatch.setenv("ADMIN_PASSWORD", "first-admin-password")
+    monkeypatch.setenv("ADMIN_EMAIL", "Root@Example.com")
+    assert await create_admin.main() == 0
+    login = {"email": "root@example.com", "password": "first-admin-password"}
+    assert (await make_client().post("/api/v1/auth/login", json=login)).status_code == 200
+    await signup(make_client, "plain")
+    monkeypatch.setenv("ADMIN_EMAIL", "plain@example.com")
+    assert await create_admin.main() == 1
+    assert await sql("SELECT role::text FROM users WHERE email = 'plain@example.com'") == [
+        ("user",)
+    ]
+
+
+# --- review findings (stage 6) ---
+
+
+async def test_staff_cannot_moderate_a_private_video_without_an_open_report(
+    make_client: Make,
+) -> None:
+    # Security review M1: hiding it would open an unreported private video to staff.
+    _, oid = await signup(make_client, "owner")
+    _, rid = await signup(make_client, "reporter")
+    mod, _ = await staff(make_client, "mod", "moderator")
+    vid = await make_video(oid, visibility="private")
+    for step in ("hide", "restore", "reject-reports"):
+        r = await mod.post(f"/api/v1/moderation/videos/{vid}/{step}", json={})
+        assert r.status_code == 404, step
+    [(state,)] = await sql("SELECT moderation_state::text FROM videos WHERE id = :v", v=vid)
+    assert state == "ok"
+    await sql(
+        "INSERT INTO reports (id, video_id, reporter_id, reason) "
+        "VALUES (gen_random_uuid(), :v, :u, 'spam')",
+        v=vid,
+        u=rid,
+    )
+    assert (await mod.post(f"/api/v1/moderation/videos/{vid}/hide", json={})).status_code == 204
+    # Hidden now, so staff can still restore it.
+    assert (await mod.post(f"/api/v1/moderation/videos/{vid}/restore", json={})).status_code == 204
+
+
+async def test_no_op_actions_are_not_audited(make_client: Make) -> None:
+    _, oid = await signup(make_client, "owner")
+    await signup(make_client, "plain")
+    mod, _ = await staff(make_client, "mod", "moderator")
+    vid = await make_video(oid)
+    assert (await mod.post(f"/api/v1/moderation/videos/{vid}/restore", json={})).status_code == 204
+    for _ in range(2):
+        await mod.post(f"/api/v1/moderation/videos/{vid}/hide", json={})
+        await mod.post("/api/v1/moderation/users/plain/ban", json={})
+    assert sorted(r.action for r in await audit_rows()) == ["ban_user", "hide_video"]
+
+
+async def test_staff_views_are_audited_once_per_ten_minutes(make_client: Make) -> None:
+    _, oid = await signup(make_client, "owner")
+    mod, _ = await staff(make_client, "mod", "moderator")
+    vid = await make_video(oid, moderation="hidden")
+    for _ in range(3):
+        assert (await mod.get(f"/api/v1/videos/{vid}")).status_code == 200
+    assert len(await audit_rows("view_video")) == 1
+
+
+async def test_regular_users_get_403_on_every_staff_endpoint(make_client: Make) -> None:
+    user, _ = await signup(make_client, "plain")
+    _, oid = await signup(make_client, "owner")
+    vid = await make_video(oid)
+    for method, url in [
+        ("GET", "/api/v1/moderation/hidden"),
+        ("GET", "/api/v1/moderation/users/owner"),
+        ("POST", f"/api/v1/moderation/videos/{vid}/hide"),
+        ("POST", f"/api/v1/moderation/videos/{vid}/restore"),
+        ("POST", f"/api/v1/moderation/videos/{vid}/reject-reports"),
+        ("POST", "/api/v1/moderation/users/owner/ban"),
+        ("POST", "/api/v1/moderation/users/owner/unban"),
+        ("GET", "/api/v1/admin/audit"),
+    ]:
+        r = await user.request(method, url, json={} if method == "POST" else None)
+        assert r.status_code == 403, url
+
+
+async def test_moderator_cannot_unban_a_moderator_and_hidden_videos_cannot_be_reported(
+    make_client: Make,
+) -> None:
+    fan, _ = await signup(make_client, "fan")
+    _, oid = await signup(make_client, "owner")
+    mod, _ = await staff(make_client, "mod", "moderator")
+    await staff(make_client, "mod2", "moderator")
+    await sql(
+        "UPDATE users SET is_banned = true "
+        "WHERE id = (SELECT id FROM channels WHERE handle = 'mod2')"
+    )
+    assert (await mod.post("/api/v1/moderation/users/mod2/unban", json={})).status_code == 403
+    hidden = await make_video(oid, moderation="hidden")
+    assert (await report(fan, hidden)).status_code == 404
+    vid = await make_video(oid)
+    for field in ("reporter_id", "video_id"):
+        assert (await report(fan, vid, **{field: str(uuid.uuid4())})).status_code == 422
+
+
+async def test_owner_deleting_a_comment_under_own_video_is_not_moderation(
+    make_client: Make,
+) -> None:
+    # CMT-07 applies to staff acting on other people's videos only.
+    owner, oid = await staff(make_client, "owner", "moderator")
+    fan, _ = await signup(make_client, "fan")
+    vid = await make_video(oid)
+    cid = (await fan.post(f"/api/v1/videos/{vid}/comments", json={"body": "hi"})).json()["id"]
+    assert (await owner.delete(f"/api/v1/comments/{cid}")).status_code == 204
+    assert await audit_rows("delete_comment") == []

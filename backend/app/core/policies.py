@@ -222,6 +222,20 @@ def can_moderate(actor: User | None) -> bool:
     return is_staff(actor)
 
 
+def comment_deletion_is_moderation(actor: User, comment: Comment, video: Video) -> bool:
+    """Staff removing someone else's comment under someone else's video (CMT-07); an owner
+    tidying their own video is not a moderation action."""
+    return is_staff(actor) and actor.id != comment.user_id and not is_owner(actor, video)
+
+
+def can_moderate_video(actor: User | None, video: Video, *, has_open_report: bool) -> bool:
+    """Hide / restore / reject reports only on a video staff may see: a private one only
+    while it is reported (MOD-08). Otherwise hiding it would open it to staff."""
+    return can_moderate(actor) and can_view_video(
+        actor, video, is_allowed=False, has_open_report=has_open_report
+    )
+
+
 def can_ban(actor: User | None, target: User) -> bool:
     """Moderators ban users; admins also ban moderators. Nobody bans an admin or
     themselves (MOD-06, ADM-05)."""

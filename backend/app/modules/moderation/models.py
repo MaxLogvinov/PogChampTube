@@ -71,7 +71,7 @@ class ModerationAction(enum.StrEnum):
     ban_user = "ban_user"
     unban_user = "unban_user"
     change_role = "change_role"
-    resolve_report = "resolve_report"
+    resolve_report = "resolve_report"  # reserved: hiding records resolved_reports instead
     reject_report = "reject_report"
     delete_comment = "delete_comment"
     view_video = "view_video"
