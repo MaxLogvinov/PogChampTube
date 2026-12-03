@@ -22,11 +22,15 @@ Db = Annotated[AsyncSession, Depends(get_db)]
 @router.get(
     "/feed",
     summary="Home feed: newest public videos",
+    description="`kind=videos` leaves Shorts out (the home grid), `kind=shorts` lists only "
+    "Shorts (vertical, at most 3 minutes), `all` (default) — both.",
     response_model=Page[VideoCard],
     responses=responses(422),
 )
-async def home(db: Db, cursor: Cursor = None, limit: Limit = 24) -> Page[VideoCard]:
-    return await service.home(db, cursor, limit)
+async def home(
+    db: Db, cursor: Cursor = None, limit: Limit = 24, kind: service.FeedKind = "all"
+) -> Page[VideoCard]:
+    return await service.home(db, cursor, limit, kind)
 
 
 @router.get(

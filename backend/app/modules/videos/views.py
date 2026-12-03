@@ -1,4 +1,5 @@
 """View counting (SOC-09): one view per viewer per day, deduplicated in video_views.
+For signed-in viewers the same call also updates «История» (watch_history).
 
 The viewer key is an HMAC with a server secret — of the user id for signed-in viewers, of
 (ip, user agent, day) for anonymous ones — so the table never stores IPs (database.md).
@@ -9,7 +10,7 @@ import hmac
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +18,7 @@ from app.core.config import get_settings
 from app.core.errors import NotFound
 from app.modules.users.models import User
 from app.modules.videos import service as videos
-from app.modules.videos.models import Video, VideoView
+from app.modules.videos.models import Video, VideoView, WatchHistory
 
 MIN_SECRET_LEN = 32
 
@@ -44,6 +45,15 @@ async def record_view(
             raise NotFound()  # VIS-04
         if not can_play:  # nothing was played (e.g. the owner on a processing video)
             return
+        if actor is not None:  # history: one row per video, moved to the top on every play
+            await db.execute(
+                insert(WatchHistory)
+                .values(user_id=actor.id, video_id=video_id)
+                .on_conflict_do_update(
+                    index_elements=[WatchHistory.user_id, WatchHistory.video_id],
+                    set_={"watched_at": func.now()},
+                )
+            )
         inserted = await db.scalar(
             insert(VideoView)
             .values(

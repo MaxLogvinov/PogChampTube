@@ -127,4 +127,5 @@ async def test_no_state_changing_get_endpoints(client: httpx.AsyncClient) -> Non
         "/api/v1/moderation/hidden",
         "/api/v1/moderation/users/{handle}",
         "/api/v1/admin/audit",
+        "/api/v1/me/history",
     }

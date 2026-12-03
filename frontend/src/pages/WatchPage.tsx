@@ -10,7 +10,11 @@ import { Player } from "../components/player/Player";
 import { Comments } from "../components/social/Comments";
 import { SubscribeButton } from "../components/social/SubscribeButton";
 import { VideoActions } from "../components/social/VideoActions";
-import { CompactVideoCard, watchUrl } from "../components/video/VideoCard";
+import {
+  CompactVideoCard,
+  CompactVideoListSkeleton,
+  watchUrl,
+} from "../components/video/VideoCard";
 import { Avatar } from "../components/ui/Avatar";
 import { formatCount, formatDate, formatViews, plural, timeAgo } from "../lib/format";
 import { NotFoundPage } from "./StatusPages";
@@ -164,7 +168,7 @@ function Recommendations({ videoId }: { videoId: string }) {
     queryKey: ["recommendations", videoId],
     queryFn: () => getRecommendations(videoId),
   });
-  if (recs.isPending) return null;
+  if (recs.isPending) return <CompactVideoListSkeleton count={8} />;
   if (!recs.data?.length) return <p className={styles.muted}>Других видео пока нет.</p>;
   return (
     <div className={styles.recommendations}>

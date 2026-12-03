@@ -33,6 +33,8 @@ erDiagram
     users ||--o{ reports : files
     users ||--o{ moderation_actions : performs
     videos ||--o{ video_views : ""
+    users ||--o{ watch_history : watched
+    videos ||--o{ watch_history : ""
     users ||--o{ image_uploads : ""
 
     users {
@@ -135,6 +137,11 @@ erDiagram
         uuid video_id PK
         bytea viewer_key PK
         date day PK
+    }
+    watch_history {
+        uuid user_id PK
+        uuid video_id PK
+        timestamptz watched_at
     }
     image_uploads {
         uuid id PK
@@ -305,6 +312,12 @@ id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `rest
 
 ### video_views
 PK `(video_id, viewer_key, day)`, `video_id` FK CASCADE. `viewer_key bytea` = `HMAC-SHA256(secret, "u:" ‖ user_id)` для вошедшего или `HMAC-SHA256(secret, "a:" ‖ ip ‖ day)` для анонима (IP в открытом виде не хранится). User-Agent в ключ не входит: его контролирует клиент, и смена UA накручивала бы просмотры. Ключ `VIEW_KEY_SECRET` обязателен (≥ 32 символов), без него просмотр не засчитывается. `INSERT … ON CONFLICT DO NOTHING`, и `views_count + 1` только если строка вставлена: один просмотр на зрителя в сутки. Строки старше 30 дней удаляет уборка.
+
+### watch_history
+«История»: когда вошедший пользователь последний раз начал смотреть видео. PK `(user_id, video_id)` — одна строка на пару, повторный просмотр переносит её наверх (`INSERT … ON CONFLICT DO UPDATE SET watched_at = now()`, в той же транзакции, что и счётчик просмотров). Оба FK — `ON DELETE CASCADE`. Индекс `(user_id, watched_at DESC)` под ленту истории с keyset-пагинацией, индекс по `video_id` под каскад. Выдача идёт через `viewable_videos_clause`: видео, ставшее приватным или скрытым, из истории пропадает, а не раскрывает название. Анонимные просмотры историю не пишут. Удаление записи и очистка истории не трогают `views_count`.
+
+### Shorts (без отдельной таблицы)
+Shorts — не флаг, а свойство обработанного файла: `height > width` и `duration_s ≤ 180`. Python-форма — `videos.models.is_short`, SQL-форма — `shorts_clause()`; их совпадение проверяет тест. Размеры берутся с учётом поворота из метаданных (`displaymatrix`): ролик с телефона, записанный как 1920×1080 с поворотом 90°, хранится как 1080×1920. У шортсов обложка вертикальная, 720×1280.
 
 ### image_uploads
 Нужна, чтобы `complete` картинки принимал только ключ, который сервер выдал этому пользователю для этой цели.

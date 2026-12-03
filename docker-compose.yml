@@ -6,7 +6,15 @@ name: pogchamptube
 x-backend-build: &backend-build
   context: ./backend
 
+# Rotated container logs: the default json-file driver grows without limit.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-hardening: &hardening
+  logging: *logging
   read_only: true
   security_opt:
     - no-new-privileges:true
@@ -119,6 +127,7 @@ services:
 
   postgres:
     image: postgres:16.16-alpine
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     # The entrypoint needs these to fix data-dir ownership and drop to the postgres user.
@@ -219,7 +228,7 @@ services:
       DEMO_MODERATOR_PASSWORD: ${DEMO_MODERATOR_PASSWORD}
     tmpfs:
       - /tmp
-    mem_limit: 512m
+    mem_limit: 1g  # ffmpeg generating clips + the Python process
     depends_on:
       worker:
         condition: service_healthy

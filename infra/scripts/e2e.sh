@@ -6,6 +6,8 @@
 # The tests create their own accounts and videos (unique handles e2e_/own_/frd_*): run them
 # against a test stand, not one with real users. A non-local stand needs E2E_ALLOW_REMOTE=1.
 # Docker Desktop (Windows/macOS): enable host networking in Settings -> Resources -> Network.
+# One run registers 3 accounts; repeated runs within a minute hit the nginx login/register
+# rate limit (5/min, burst 10) by design and fail with «Слишком много попыток».
 set -euo pipefail
 
 BASE_URL="${1:-https://127.0.0.1}"

@@ -21,17 +21,18 @@ export function applyTheme(choice: ThemeChoice = readChoice()): void {
   document.documentElement.dataset.theme = choice === "system" ? systemTheme() : choice;
 }
 
+/** Follows the OS theme while the choice is "system". Installed once at startup: the theme
+ *  menu (where useTheme lives) is not always mounted. */
+export function followSystemTheme(): void {
+  window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (readChoice() === "system") applyTheme("system");
+  });
+}
+
 export function useTheme() {
   const [choice, setChoice] = useState<ThemeChoice>(readChoice);
 
-  useEffect(() => {
-    applyTheme(choice);
-    if (choice !== "system" || !window.matchMedia) return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => applyTheme("system");
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [choice]);
+  useEffect(() => applyTheme(choice), [choice]);
 
   const update = useCallback((next: ThemeChoice) => {
     try {

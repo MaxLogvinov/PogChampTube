@@ -166,6 +166,15 @@
   font-weight: 500;
 }
 
+.inlineLink {
+  color: var(--link);
+  font-weight: 500;
+}
+
+.inlineLink:hover {
+  text-decoration: underline;
+}
+
 .linkButton:hover {
   background: var(--link-bg-hover);
 }

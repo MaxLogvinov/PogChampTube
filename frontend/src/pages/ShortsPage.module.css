@@ -1,0 +1,146 @@
+/* One Short per screen; the page snaps from one to the next. */
+.feed {
+  height: calc(100dvh - 56px);
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  outline: none;
+  container-type: inline-size; /* the layout below depends on the feed's width, not the window's */
+}
+
+.slide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(100dvh - 56px);
+  padding: 16px;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+/* The frame alone defines the slide's geometry (same for every slide); the info column is
+   placed next to it and never shifts it. */
+.short {
+  position: relative;
+  height: 100%;
+}
+
+.frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #000;
+  color: #fff;
+}
+
+.frame > * {
+  width: 100%;
+  height: 100%;
+}
+
+.loading {
+  background: var(--skeleton);
+}
+
+.cover {
+  object-fit: cover;
+}
+
+.info {
+  position: absolute;
+  bottom: 8px;
+  left: calc(100% + 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 300px;
+}
+
+.info:empty {
+  display: none;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.channel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.channelLink {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.comments {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  font-weight: 500;
+}
+
+.comments:hover {
+  background: var(--active);
+}
+
+.notice {
+  padding: 48px 24px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* Not enough room beside the video (half the feed < half the frame + gap + info): the info
+   goes under it. Its block has a fixed height on every slide (empty on inactive ones), so all
+   slides still share one geometry. */
+@container (max-width: 1100px) {
+  .slide {
+    padding: 8px 0;
+  }
+
+  .short {
+    display: flex;
+    flex-direction: column;
+    width: min(100%, calc((100dvh - 56px - 16px - 168px) * 9 / 16));
+  }
+
+  .frame {
+    width: 100%;
+    height: auto;
+    border-radius: 0;
+  }
+
+  .info,
+  .info:empty {
+    position: static;
+    display: flex;
+    height: 168px;
+    width: auto;
+    padding: 12px 12px 0;
+    overflow: hidden;
+  }
+}

@@ -61,6 +61,7 @@ class VideoOut(BaseModel):
     status: VideoStatus
     failure_reason: str | None = None
     moderation_state: ModerationState | None = None  # owner and staff only
+    is_short: bool = False  # vertical and at most 3 minutes
     duration_s: int | None
     width: int | None
     height: int | None

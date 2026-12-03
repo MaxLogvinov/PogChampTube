@@ -17,6 +17,9 @@ export interface VideoCard {
   visibility: Visibility;
   status: VideoStatus;
   channel: ChannelBrief;
+  /** Vertical and at most 3 minutes: shown in the Shorts player. */
+  is_short: boolean;
+  description_snippet: string;
 }
 
 const qs = (params: Record<string, string | number | null | undefined>) => {
@@ -27,7 +30,19 @@ const qs = (params: Record<string, string | number | null | undefined>) => {
 };
 
 // --- feed & search ---
-export const getFeed = (cursor?: string | null) => api<Page<VideoCard>>(`/feed${qs({ cursor })}`);
+export type FeedKind = "all" | "videos" | "shorts";
+export const getFeed = (cursor?: string | null, kind: FeedKind = "all", limit?: number) =>
+  api<Page<VideoCard>>(`/feed${qs({ cursor, kind: kind === "all" ? null : kind, limit })}`);
+
+// --- watch history ---
+export interface HistoryItem {
+  video: VideoCard;
+  watched_at: string;
+}
+export const getHistory = (cursor?: string | null) =>
+  api<Page<HistoryItem>>(`/me/history${qs({ cursor })}`);
+export const removeFromHistory = (videoId: string) => api<void>(`/me/history/${videoId}`, "DELETE");
+export const clearHistory = () => api<void>("/me/history", "DELETE");
 export const search = (q: string, cursor?: string | null) =>
   api<Page<VideoCard>>(`/search${qs({ q, cursor })}`);
 export const getRecommendations = (id: string) => api<VideoCard[]>(`/videos/${id}/recommendations`);

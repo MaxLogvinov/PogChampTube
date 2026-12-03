@@ -10,6 +10,7 @@ from app.modules.channels.router import router as channels_router
 from app.modules.comments.router import router as comments_router
 from app.modules.feed.router import router as feed_router
 from app.modules.health.router import router as health_router
+from app.modules.history.router import router as history_router
 from app.modules.images.router import router as images_router
 from app.modules.media_auth.router import router as media_auth_router
 from app.modules.moderation.router import router as moderation_router
@@ -44,6 +45,7 @@ def create_app() -> FastAPI:
     app.include_router(channels_router)
     app.include_router(playlists_router)
     app.include_router(feed_router)
+    app.include_router(history_router)
     app.include_router(images_router)
     app.include_router(moderation_router)
     return app

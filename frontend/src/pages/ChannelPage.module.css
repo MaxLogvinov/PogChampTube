@@ -19,6 +19,10 @@
   padding: 24px 0 16px;
 }
 
+.avatar {
+  flex: none;
+}
+
 .info {
   min-width: 0;
 }
@@ -53,6 +57,7 @@
 
 .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
@@ -138,14 +143,52 @@
   color: var(--danger);
 }
 
+.skeletonAvatar,
+.skeletonLine {
+  background: var(--skeleton);
+}
+
+.skeletonAvatar {
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+}
+
+.skeletonLine {
+  width: 240px;
+  max-width: 60vw;
+  height: 16px;
+  margin-top: 12px;
+  border-radius: 8px;
+}
+
+.skeletonTitle {
+  width: 320px;
+  height: 32px;
+}
+
 @media (max-width: 656px) {
   .page {
     padding: 0 12px 24px;
   }
 
+  /* Like YouTube on phones: a small avatar next to the title, not a 160 px circle. */
   .header {
-    flex-direction: column;
+    gap: 16px;
     align-items: flex-start;
+    padding-top: 16px;
+  }
+
+  .skeletonAvatar {
+    width: 72px;
+    height: 72px;
+  }
+
+  /* Avatar sizes itself with inline styles, hence !important. */
+  .avatar > * {
+    width: 72px !important;
+    height: 72px !important;
+    font-size: 36px !important;
   }
 
   .title {
