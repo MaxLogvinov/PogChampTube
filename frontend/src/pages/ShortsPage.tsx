@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 
 import { ApiError } from "../api/client";
@@ -129,7 +129,7 @@ function ShortSlide({
       {active ? (
         <ActiveShort id={id} />
       ) : (
-        <div className={styles.frame}>
+        <ShortLayout>
           {card?.thumbnail_url && (
             <img
               className={styles.cover}
@@ -139,7 +139,7 @@ function ShortSlide({
               decoding="async"
             />
           )}
-        </div>
+        </ShortLayout>
       )}
     </article>
   );
@@ -153,55 +153,83 @@ function ActiveShort({ id }: { id: string }) {
     retry: (count, e) => !(e instanceof ApiError && e.status < 500) && count < 2,
   });
   if (video.error instanceof ApiError && video.error.status === 404) {
-    return <div className={styles.frame}>Видео недоступно</div>;
+    return <ShortLayout>Видео недоступно</ShortLayout>;
   }
-  if (!video.data) return <div className={`${styles.frame} ${styles.loading}`} aria-busy="true" />;
+  if (!video.data) return <ShortLayout loading />;
   const v = video.data;
   if (!v.is_short) return <Navigate to={watchUrl(v.id)} replace />; // a regular video
   return (
-    <div className={styles.short}>
-      <div className={styles.frame}>
-        {v.hls_url ? (
-          <Player
-            src={v.hls_url}
-            poster={v.thumbnail_url}
-            title={v.title}
-            vertical
-            onPlaybackStart={() => {
-              if (viewedRef.current) return;
-              viewedRef.current = true; // once per slide view; the API dedupes per day (SOC-09)
-              void recordView(v.id).catch(() => undefined);
-            }}
-          />
-        ) : (
-          <span>Видео недоступно</span>
-        )}
-      </div>
-      <div className={styles.info}>
-        <h1 className={styles.title}>{v.title}</h1>
-        <div className={styles.channel}>
-          <Link to={`/@${v.channel.handle}`} className={styles.channelLink}>
-            <Avatar
-              title={v.channel.title}
-              seed={v.channel.id}
-              src={v.channel.avatar_url}
-              size={32}
+    <ShortLayout
+      info={
+        <>
+          <h1 className={styles.title}>{v.title}</h1>
+          <div className={styles.channel}>
+            <Link to={`/@${v.channel.handle}`} className={styles.channelLink}>
+              <Avatar
+                title={v.channel.title}
+                seed={v.channel.id}
+                src={v.channel.avatar_url}
+                size={32}
+              />
+              <span>{v.channel.title}</span>
+            </Link>
+            <SubscribeButton
+              handle={v.channel.handle}
+              channelId={v.channel.id}
+              subscribed={v.viewer_subscribed}
             />
-            <span>{v.channel.title}</span>
-          </Link>
-          <SubscribeButton
-            handle={v.channel.handle}
-            channelId={v.channel.id}
-            subscribed={v.viewer_subscribed}
-          />
-        </div>
-        <div className={styles.actions}>
-          <VideoActions video={v} />
-          <Link to={watchUrl(v.id)} className={styles.comments}>
-            Комментарии ({v.comments_count})
-          </Link>
-        </div>
+          </div>
+          <div className={styles.actions}>
+            <VideoActions video={v} />
+            <Link to={watchUrl(v.id)} className={styles.comments}>
+              Комментарии ({v.comments_count})
+            </Link>
+          </div>
+        </>
+      }
+    >
+      {v.hls_url ? (
+        <Player
+          src={v.hls_url}
+          poster={v.thumbnail_url}
+          title={v.title}
+          vertical
+          onPlaybackStart={() => {
+            if (viewedRef.current) return;
+            viewedRef.current = true; // once per slide view; the API dedupes per day (SOC-09)
+            void recordView(v.id).catch(() => undefined);
+          }}
+        />
+      ) : (
+        <span>Видео недоступно</span>
+      )}
+    </ShortLayout>
+  );
+}
+
+/**
+ * Every slide — off screen, loading or playing — has the same geometry, so the next Short
+ * scrolls in exactly where it will play (no sideways jump when it becomes active). The info
+ * column does not take part in centring: it is positioned next to (or under) the frame.
+ */
+function ShortLayout({
+  children,
+  info,
+  loading = false,
+}: {
+  children?: ReactNode;
+  info?: ReactNode;
+  loading?: boolean;
+}) {
+  return (
+    <div className={styles.short}>
+      <div
+        className={`${styles.frame} ${loading ? styles.loading : ""}`}
+        aria-busy={loading || undefined}
+      >
+        {children}
       </div>
+      <div className={styles.info}>{info}</div>
     </div>
   );
 }

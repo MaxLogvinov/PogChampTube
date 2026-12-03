@@ -199,3 +199,51 @@ export const CloseIcon = (p: IconProps) => (
     <path d="m12 10.94 5.47-5.47 1.06 1.06L13.06 12l5.47 5.47-1.06 1.06L12 13.06l-5.47 5.47-1.06-1.06L10.94 12 5.47 6.53l1.06-1.06L12 10.94Z" />
   </Icon>
 );
+
+export const PlayIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.2-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z" />
+  </Icon>
+);
+
+export const PauseIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6 5h4v14H6V5Zm8 0h4v14h-4V5Z" />
+  </Icon>
+);
+
+export const VolumeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12ZM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23Z" />
+  </Icon>
+);
+
+export const VolumeLowIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 9v6h4l5 5V4L9 9H5Zm13.5 3A4.5 4.5 0 0 0 16 7.97v8.05A4.47 4.47 0 0 0 18.5 12Z" />
+  </Icon>
+);
+
+export const VolumeMuteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 9v6h4l5 5V4L7 9H3Zm18.07 2.93-1.41-1.41L17.5 12.67l-2.16-2.15-1.41 1.41L16.09 14l-2.16 2.15 1.41 1.42 2.16-2.16 2.16 2.16 1.41-1.42L18.91 14l2.16-2.07Z" />
+  </Icon>
+);
+
+export const FullscreenIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 5h5v2H7v3H5V5Zm9 0h5v5h-2V7h-3V5ZM5 14h2v3h3v2H5v-5Zm12 0h2v5h-5v-2h3v-3Z" />
+  </Icon>
+);
+
+export const ExitFullscreenIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 5h2v5H5V8h3V5Zm6 0h2v3h3v2h-5V5ZM5 14h5v5H8v-3H5v-2Zm9 0h5v2h-3v3h-2v-5Z" />
+  </Icon>
+);
+
+export const ChevronRightIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m9.4 18.4-1.4-1.4 5-5-5-5 1.4-1.4 6.4 6.4-6.4 6.4Z" />
+  </Icon>
+);

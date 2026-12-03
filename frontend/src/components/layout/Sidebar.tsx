@@ -6,14 +6,7 @@ import { getMySubscriptions } from "../../api/social";
 import { Avatar } from "../ui/Avatar";
 
 import { useMe } from "../../hooks/useAuth";
-import {
-  HistoryIcon,
-  HomeIcon,
-  MyVideosIcon,
-  PlaylistIcon,
-  ShortsIcon,
-  SubscriptionsIcon,
-} from "../ui/icons";
+import { HistoryIcon, HomeIcon, MyVideosIcon, PlaylistIcon, ShortsIcon } from "../ui/icons";
 import { NAVIGATOR } from "./navigator";
 import styles from "./Sidebar.module.css";
 
@@ -27,7 +20,6 @@ interface Item {
 const MAIN: Item[] = [
   { to: "/", label: "Главная", icon: HomeIcon },
   { to: "/shorts", label: "Shorts", icon: ShortsIcon },
-  { to: "/feed/subscriptions", label: "Подписки", icon: SubscriptionsIcon, auth: true },
 ];
 
 const YOU: Item[] = [

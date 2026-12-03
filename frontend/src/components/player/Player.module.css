@@ -1,3 +1,6 @@
+/* YouTube-like player chrome. Colours are fixed (white on black), not theme tokens:
+   the player looks the same in light and dark themes, like YouTube's. */
+
 .player {
   position: relative;
   width: 100%;
@@ -5,6 +8,20 @@
   overflow: hidden;
   border-radius: var(--radius);
   background: #000;
+  color: #fff;
+  outline: none;
+}
+
+.player:focus-visible {
+  box-shadow: 0 0 0 2px #3ea6ff;
+}
+
+.idle {
+  cursor: none;
+}
+
+.fullscreen {
+  border-radius: 0;
 }
 
 .video {
@@ -12,6 +29,64 @@
   width: 100%;
   height: 100%;
   background: #000;
+}
+
+.vertical {
+  aspect-ratio: 9 / 16;
+}
+
+.vertical .video {
+  object-fit: contain;
+}
+
+/* --- overlays --- */
+
+.bigPlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 48px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(33, 33, 33, 0.8);
+  color: #fff;
+  transform: translate(-50%, -50%);
+  transition: background 0.15s;
+}
+
+.player:hover .bigPlay,
+.bigPlay:focus-visible {
+  background: #ff0033;
+}
+
+.spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border: 4px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
 }
 
 .error {
@@ -27,71 +102,292 @@
   text-align: center;
 }
 
-/* Quality control: top-right, shown on hover/focus like YouTube's settings gear. */
-.quality {
+/* --- bottom controls --- */
+
+.controls {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  opacity: 0;
-  transition: opacity 0.2s;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 0 12px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.35) 60%, transparent);
+  transition: opacity 0.25s;
 }
 
-.player:hover .quality,
-.quality:focus-within {
+.idle .controls {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Progress: thin, grows on hover; red played part, grey buffered, lighter hover range. */
+.progress {
+  position: relative;
+  height: 16px;
+  margin-top: 24px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.progress:focus-visible {
+  outline: 2px solid #3ea6ff;
+  outline-offset: 2px;
+}
+
+.track {
+  position: absolute;
+  right: 0;
+  bottom: 5px;
+  left: 0;
+  height: 3px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.2);
+  transition: height 0.1s;
+}
+
+.progress:hover .track {
+  height: 5px;
+}
+
+.buffered,
+.hovered,
+.played {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.buffered {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.hovered {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.played {
+  background: #ff0033;
+}
+
+.scrubber {
+  position: absolute;
+  bottom: 1px;
+  width: 13px;
+  height: 13px;
+  margin-left: -6.5px;
+  border-radius: 50%;
+  background: #ff0033;
+  transform: scale(0);
+  transition: transform 0.1s;
+}
+
+.progress:hover .scrubber,
+.progress:focus-visible .scrubber {
+  transform: scale(1);
+}
+
+.tooltip {
+  position: absolute;
+  bottom: 22px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(28, 28, 28, 0.9);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+}
+
+.left,
+.right {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  opacity: 0.9;
+}
+
+.button:hover,
+.button:focus-visible {
   opacity: 1;
 }
 
-.qualityButton {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px 0 8px;
-  border: 0;
-  border-radius: 18px;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  font-size: 13px;
+.button svg {
+  width: 26px;
+  height: 26px;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.5));
 }
+
+.gearOpen svg {
+  transform: rotate(30deg);
+  transition: transform 0.2s;
+}
+
+/* Volume: the slider slides out on hover or focus, like YouTube's. */
+.volume {
+  display: flex;
+  align-items: center;
+}
+
+.volumeSlider {
+  width: 0;
+  height: 3px;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
+  appearance: none;
+  background: linear-gradient(to right, #fff var(--fill), rgba(255, 255, 255, 0.3) var(--fill));
+  cursor: pointer;
+  transition:
+    width 0.2s,
+    opacity 0.2s,
+    margin 0.2s;
+}
+
+.volume:hover .volumeSlider,
+.volume:focus-within .volumeSlider {
+  width: 64px;
+  margin: 0 8px 0 2px;
+  opacity: 1;
+}
+
+.volumeSlider::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  appearance: none;
+}
+
+.volumeSlider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.time {
+  margin-left: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
+}
+
+/* --- settings menu --- */
 
 .menu {
   position: absolute;
-  top: 44px;
-  right: 0;
-  min-width: 160px;
+  right: 12px;
+  bottom: 64px;
+  min-width: 250px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
   padding: 8px 0;
   border-radius: 12px;
   background: rgba(28, 28, 28, 0.92);
   color: #fff;
+  font-size: 14px;
 }
 
-.menuItem {
+.menuItem,
+.menuBack {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  height: 40px;
-  padding: 0 16px;
+  min-height: 40px;
+  padding: 0 12px 0 16px;
   border: 0;
   background: transparent;
   color: inherit;
   text-align: left;
 }
 
-.menuItem:hover {
+.menuItem > span:first-child {
+  flex: 1;
+}
+
+.menuItem:hover,
+.menuItem:focus-visible,
+.menuBack:hover,
+.menuBack:focus-visible {
   background: rgba(255, 255, 255, 0.1);
+}
+
+.menuBack {
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  font-weight: 500;
+}
+
+.menuValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.menuValue svg {
+  width: 20px;
+  height: 20px;
 }
 
 .check {
   display: inline-flex;
+  flex: none !important;
   width: 24px;
   height: 24px;
 }
 
-.vertical {
-  aspect-ratio: 9 / 16;
+.choiceLabel {
+  flex: 1;
 }
 
-.vertical .video {
-  object-fit: contain;
+/* Shorts and small players: compact chrome. */
+.vertical .time,
+.vertical .volumeSlider {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .button svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .time {
+    font-size: 12px;
+  }
+
+  .volumeSlider {
+    display: none;
+  }
 }
