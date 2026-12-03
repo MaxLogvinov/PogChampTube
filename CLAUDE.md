@@ -11,7 +11,7 @@
 - Ответы инженеру — на русском. Код, комментарии в коде, коммиты — на английском.
 
 ## Стек (фиксирован, не менять без ADR)
-- Backend: Python 3.12, FastAPI, SQLAlchemy 2.0 async + asyncpg, Alembic, Pydantic v2, pydantic-settings, `uv`.
+- Backend: Python 3.12, FastAPI, SQLAlchemy 2.1 async + asyncpg, Alembic, Pydantic v2, pydantic-settings, `uv`.
 - DB: PostgreSQL 16 (данные + очередь задач `jobs`, `SELECT … FOR UPDATE SKIP LOCKED`).
 - Storage: Garage (S3 API через boto3). Бакеты `raw` и `media` — только приватные.
 - Media: ffmpeg/ffprobe → HLS 360p + 720p.
