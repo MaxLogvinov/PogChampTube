@@ -1,0 +1,55 @@
+.page {
+  max-width: 1096px;
+  margin: 0 auto;
+  padding: 16px 24px 48px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+}
+
+.remove:hover {
+  background: var(--hover);
+}
+
+.more {
+  margin-top: 16px;
+}
+
+@media (max-width: 656px) {
+  .page {
+    padding: 12px 12px 32px;
+  }
+
+  .title {
+    font-size: 22px;
+  }
+}

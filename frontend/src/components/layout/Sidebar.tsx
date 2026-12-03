@@ -6,7 +6,15 @@ import { getMySubscriptions } from "../../api/social";
 import { Avatar } from "../ui/Avatar";
 
 import { useMe } from "../../hooks/useAuth";
-import { HistoryIcon, HomeIcon, MyVideosIcon, PlaylistIcon, SubscriptionsIcon } from "../ui/icons";
+import {
+  HistoryIcon,
+  HomeIcon,
+  MyVideosIcon,
+  PlaylistIcon,
+  ShortsIcon,
+  SubscriptionsIcon,
+} from "../ui/icons";
+import { NAVIGATOR } from "./navigator";
 import styles from "./Sidebar.module.css";
 
 interface Item {
@@ -18,6 +26,7 @@ interface Item {
 
 const MAIN: Item[] = [
   { to: "/", label: "Главная", icon: HomeIcon },
+  { to: "/shorts", label: "Shorts", icon: ShortsIcon },
   { to: "/feed/subscriptions", label: "Подписки", icon: SubscriptionsIcon, auth: true },
 ];
 
@@ -46,7 +55,7 @@ export function Sidebar({ mode, onNavigate }: Props) {
       key={item.to}
       // "Плейлисты" opens the playlists tab of my own channel.
       to={item.to === "PLAYLISTS" && me ? `/@${me.channel.handle}?tab=playlists` : item.to}
-      end
+      end={item.to === "/"} // "Shorts" stays highlighted on /shorts/:id
       onClick={onNavigate}
       className={({ isActive }) => `${styles.item} ${isActive ? styles.active : ""}`}
     >
@@ -89,6 +98,10 @@ export function Sidebar({ mode, onNavigate }: Props) {
           ))}
         </div>
       ) : null}
+      <div className={styles.section}>
+        <div className={styles.heading}>Навигатор</div>
+        {NAVIGATOR.map((n) => link({ to: `/feed/${n.slug}`, label: n.label, icon: n.icon }))}
+      </div>
       {!me && (
         <div className={`${styles.section} ${styles.hint}`}>
           Войдите, чтобы ставить отметки «Нравится», писать комментарии и подписываться.

@@ -87,3 +87,11 @@
   width: 24px;
   height: 24px;
 }
+
+.vertical {
+  aspect-ratio: 9 / 16;
+}
+
+.vertical .video {
+  object-fit: contain;
+}

@@ -146,3 +146,122 @@ a.meta:hover {
   flex-direction: column;
   gap: 12px;
 }
+
+/* Shorts shown in 16:9 places (search, history, channel): the whole vertical frame on black. */
+.shortThumb {
+  background: #000;
+}
+
+.shortThumb img {
+  object-fit: contain;
+}
+
+/* --- Shorts shelf card --- */
+
+.short {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.shortCover {
+  display: block;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--skeleton);
+}
+
+.shortCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.short .title {
+  margin-top: 8px;
+}
+
+/* --- search results (YouTube desktop: big thumbnail on the left) --- */
+
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.result {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.result > .thumb {
+  flex: none;
+  width: clamp(240px, 40%, 500px);
+}
+
+.resultText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.resultHead {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.resultTitle {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.resultChannel {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.snippet {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* Phones: one card per row, like the home grid. */
+@media (max-width: 656px) {
+  .result {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .result > .thumb {
+    width: 100%;
+  }
+
+  .resultTitle {
+    font-size: 16px;
+    line-height: 22px;
+  }
+}

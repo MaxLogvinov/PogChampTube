@@ -1,0 +1,39 @@
+.shelf {
+  margin-bottom: 32px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 16px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.icon {
+  color: #ff0033;
+}
+
+.row {
+  display: grid;
+  grid-auto-columns: minmax(160px, 210px);
+  grid-auto-flow: column;
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  scroll-snap-type: x proximity;
+}
+
+.row > * {
+  scroll-snap-align: start;
+}
+
+@media (max-width: 656px) {
+  .row {
+    grid-auto-columns: 42%;
+    gap: 8px;
+  }
+}

@@ -14,6 +14,8 @@ interface Props {
   poster?: string | null;
   title: string;
   onPlaybackStart?: () => void;
+  /** Shorts: a 9:16 frame that starts muted on its own and loops, like on YouTube. */
+  vertical?: boolean;
 }
 
 /**
@@ -21,7 +23,7 @@ interface Props {
  * hls.js is imported lazily so it is not part of the main bundle.
  * Quality menu: "Авто" (ABR) or a fixed rendition; switching does not reload the page.
  */
-export function Player({ src, poster, title, onPlaybackStart }: Props) {
+export function Player({ src, poster, title, onPlaybackStart, vertical = false }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const [levels, setLevels] = useState<Level[]>([]);
@@ -99,12 +101,15 @@ export function Player({ src, poster, title, onPlaybackStart }: Props) {
       : `${levels.find((l) => l.index === selected)?.height}p`;
 
   return (
-    <div className={styles.player}>
+    <div className={`${styles.player} ${vertical ? styles.vertical : ""}`}>
       <video
         ref={videoRef}
         className={styles.video}
         controls
         playsInline
+        autoPlay={vertical}
+        muted={vertical}
+        loop={vertical}
         poster={poster ?? undefined}
         aria-label={title}
         onPlay={onPlaybackStart}

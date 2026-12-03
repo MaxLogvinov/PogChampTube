@@ -14,6 +14,8 @@ const card = (i: number) => ({
   visibility: "public",
   status: "ready",
   channel: ME.channel,
+  is_short: false,
+  description_snippet: "",
 });
 
 const VID = "0b0e7f8e-5c1a-4b2e-9a51-6c0f1f2d3e4f";
@@ -38,7 +40,7 @@ const video = {
 describe("home feed", () => {
   it("renders video cards with duration, channel and views (FEED-02)", async () => {
     mockApi((url) =>
-      url.includes("/feed")
+      url.includes("/feed") && !url.includes("kind=shorts")
         ? { status: 200, body: { items: [card(1), card(2)], next_cursor: null } }
         : anonymous(url, {}),
     );
