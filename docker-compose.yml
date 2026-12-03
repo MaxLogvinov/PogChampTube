@@ -7,6 +7,12 @@ x-backend-build: &backend-build
   context: ./backend
 
 x-hardening: &hardening
+  # Rotated container logs: the default json-file driver grows without limit.
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
   read_only: true
   security_opt:
     - no-new-privileges:true
