@@ -36,7 +36,7 @@ export function HistoryPage() {
     },
   });
 
-  if (isPending) return null;
+  if (isPending) return <SearchResultsSkeleton />;
   if (!me) return <Navigate to="/login?next=%2Ffeed%2Fhistory" replace />;
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
 
@@ -52,6 +52,11 @@ export function HistoryPage() {
       </div>
       {query.isPending && <SearchResultsSkeleton />}
       {query.isError && <p className={styles.muted}>Не удалось загрузить историю.</p>}
+      {remove.isError && (
+        <p className={styles.muted} role="alert">
+          Не удалось удалить видео из истории. Попробуйте ещё раз.
+        </p>
+      )}
       {query.isSuccess && items.length === 0 && (
         <p className={styles.muted}>Здесь появятся видео, которые вы начнёте смотреть.</p>
       )}
@@ -66,7 +71,7 @@ export function HistoryPage() {
                 type="button"
                 className={styles.remove}
                 aria-label={`Удалить из истории: ${video.title}`}
-                disabled={remove.isPending}
+                disabled={remove.isPending && remove.variables === video.id}
                 onClick={() => remove.mutate(video.id)}
               >
                 <CloseIcon />

@@ -11,7 +11,7 @@ from app.core.errors import responses
 from app.core.pagination import Cursor, Limit, Page
 from app.core.security import CurrentUser
 from app.modules.history import service
-from app.modules.history.service import HistoryItem
+from app.modules.history.schemas import HistoryItem
 
 router = APIRouter(prefix="/api/v1/me/history", tags=["history"])
 Db = Annotated[AsyncSession, Depends(get_db)]

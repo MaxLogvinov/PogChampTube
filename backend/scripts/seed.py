@@ -344,7 +344,9 @@ async def previous_run(db: AsyncSession) -> str:
 
 async def add_missing_shorts(db: AsyncSession) -> None:
     """Additive upgrade of an already seeded stand: upload the demo Shorts its demo accounts
-    do not have yet, with a few likes and views. Never touches anything else."""
+    do not have yet, with a few likes and views. Never touches anything else. Best effort:
+    a Short present by title counts as done (no retry of a failed one, no likes added later
+    if a run stopped after the upload)."""
     async with db.begin():
         owners = {
             u.channel.handle: u

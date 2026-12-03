@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 
 import { ApiError } from "../api/client";
 import { getFeed, type VideoCard } from "../api/social";
@@ -19,7 +19,17 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * /shorts and /shorts/:id (SHORT-*): a vertical feed, one Short per screen, scroll or swipe to
  * the next. Only the Short on screen loads its player; the URL follows it.
  */
-export function ShortsPage() {
+/** Route wrapper: scrolling replaces the URL (state.shortsScroll) and keeps the feed; any
+ *  other navigation to /shorts (sidebar, a link) starts a fresh feed. */
+export function ShortsRoute() {
+  const location = useLocation();
+  const [key, setKey] = useState(location.key);
+  const fromScroll = (location.state as { shortsScroll?: boolean } | null)?.shortsScroll;
+  if (!fromScroll && key !== location.key) setKey(location.key);
+  return <ShortsPage key={key} />;
+}
+
+function ShortsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const feed = useInfiniteQuery({
@@ -40,6 +50,9 @@ export function ShortsPage() {
   const cards = new Map<string, VideoCard>(listed.map((v) => [v.id, v]));
 
   if (feed.isPending && !startId) return <p className={styles.notice}>Загрузка…</p>;
+  if (feed.isError && !startId) {
+    return <p className={styles.notice}>Не удалось загрузить Shorts. Обновите страницу.</p>;
+  }
   if (!ids.length) {
     return (
       <p className={styles.notice}>
@@ -49,7 +62,19 @@ export function ShortsPage() {
   }
 
   return (
-    <div className={styles.feed} aria-label="Shorts">
+    <div
+      className={styles.feed}
+      role="feed"
+      aria-label="Shorts"
+      // Keyboard: the feed is focusable; arrows and Page keys move by one Short.
+      tabIndex={0}
+      onKeyDown={(e) => {
+        const step = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        e.currentTarget.scrollBy({ top: step * e.currentTarget.clientHeight, behavior: "smooth" });
+      }}
+    >
       {ids.map((vid, i) => (
         <ShortSlide
           key={vid}
@@ -58,7 +83,9 @@ export function ShortsPage() {
           active={(active ?? ids[0]) === vid}
           onVisible={() => {
             setActive(vid);
-            if (vid !== id) navigate(`/shorts/${vid}`, { replace: true });
+            if (vid !== id) {
+              navigate(`/shorts/${vid}`, { replace: true, state: { shortsScroll: true } });
+            }
             if (i >= ids.length - 2 && feed.hasNextPage && !feed.isFetchingNextPage) {
               void feed.fetchNextPage();
             }
@@ -98,15 +125,23 @@ function ShortSlide({
   }, []);
 
   return (
-    <section ref={ref} className={styles.slide} aria-label={card?.title ?? "Shorts"}>
+    <article ref={ref} className={styles.slide} aria-label={card?.title ?? "Shorts"}>
       {active ? (
         <ActiveShort id={id} />
       ) : (
         <div className={styles.frame}>
-          {card?.thumbnail_url && <img className={styles.cover} src={card.thumbnail_url} alt="" />}
+          {card?.thumbnail_url && (
+            <img
+              className={styles.cover}
+              src={card.thumbnail_url}
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
+          )}
         </div>
       )}
-    </section>
+    </article>
   );
 }
 
@@ -122,6 +157,7 @@ function ActiveShort({ id }: { id: string }) {
   }
   if (!video.data) return <div className={`${styles.frame} ${styles.loading}`} aria-busy="true" />;
   const v = video.data;
+  if (!v.is_short) return <Navigate to={watchUrl(v.id)} replace />; // a regular video
   return (
     <div className={styles.short}>
       <div className={styles.frame}>

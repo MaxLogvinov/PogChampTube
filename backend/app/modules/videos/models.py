@@ -157,20 +157,32 @@ class VideoView(Base):
 SHORT_MAX_DURATION_S = 180
 
 
-def is_short(video: Video) -> bool:
-    """Vertical and at most 3 minutes, like YouTube Shorts."""
+def is_short_media(width: int | None, height: int | None, duration_s: int | None) -> bool:
+    """The one rule: vertical and at most 3 minutes, like YouTube Shorts. Unknown sizes or
+    duration (not processed yet) mean "not a Short"."""
     return (
-        video.width is not None
-        and video.height is not None
-        and video.duration_s is not None
-        and video.height > video.width
-        and video.duration_s <= SHORT_MAX_DURATION_S
+        width is not None
+        and height is not None
+        and duration_s is not None
+        and height > width
+        and duration_s <= SHORT_MAX_DURATION_S
     )
 
 
+def is_short(video: Video) -> bool:
+    return is_short_media(video.width, video.height, video.duration_s)
+
+
 def shorts_clause() -> ColumnElement[bool]:
-    """SQL form of is_short (the two must agree; tested)."""
-    return and_(Video.height > Video.width, Video.duration_s <= SHORT_MAX_DURATION_S)
+    """SQL form of is_short (the two must agree, NULLs included; tested). NULL-safe, so
+    NOT shorts_clause() keeps rows with unknown sizes, as is_short does."""
+    return and_(
+        Video.width.is_not(None),
+        Video.height.is_not(None),
+        Video.duration_s.is_not(None),
+        Video.height > Video.width,
+        Video.duration_s <= SHORT_MAX_DURATION_S,
+    )
 
 
 class WatchHistory(Base):

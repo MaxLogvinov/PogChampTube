@@ -20,7 +20,7 @@ from app.modules.moderation.models import Report, ReportStatus
 from app.modules.reactions.models import VideoReaction
 from app.modules.subscriptions.models import Subscription
 from app.modules.users.models import Channel, User
-from app.modules.videos.models import Video, VideoAccess, VideoStatus
+from app.modules.videos.models import Video, VideoAccess, VideoStatus, is_short
 from app.modules.videos.presenters import channel_brief
 from app.modules.videos.schemas import (
     AccessEntryOut,
@@ -129,6 +129,7 @@ def _to_out(
         status=video.status,
         failure_reason=video.failure_reason if private_details else None,
         moderation_state=video.moderation_state if private_details else None,
+        is_short=is_short(video),
         duration_s=video.duration_s,
         width=video.width,
         height=video.height,

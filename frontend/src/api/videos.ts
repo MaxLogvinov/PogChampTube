@@ -29,6 +29,7 @@ export interface Video {
   hls_url: string | null;
   thumbnail_url: string | null;
   can_edit: boolean;
+  is_short: boolean;
 }
 
 /** TanStack Query keys for videos, shared by every page that reads them. */

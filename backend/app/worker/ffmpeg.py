@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -102,21 +103,23 @@ def _fps(rate: str | None) -> float:
 
 
 def _rotation(stream: dict[str, object]) -> int:
-    """Display rotation in degrees, normalised to 0/90/180/270 (side data or legacy tag)."""
-    raw: object = None
+    """Display rotation in degrees, normalised to 0/90/180/270.
+
+    Only the display matrix counts: that is what ffmpeg's autorotate applies while
+    transcoding, so sizes computed from anything else (e.g. a legacy `rotate` tag) would
+    disagree with the output. The value comes from an untrusted file: anything that is not a
+    finite number means "no rotation"."""
     side = stream.get("side_data_list")
-    if isinstance(side, list):
-        for item in side:
-            if isinstance(item, dict) and "rotation" in item:
-                raw = item["rotation"]
-                break
-    if raw is None:
-        tags = stream.get("tags")
-        raw = tags.get("rotate") if isinstance(tags, dict) else None
-    try:
-        return round(float(str(raw)) / 90) * 90 % 360 if raw is not None else 0
-    except ValueError:
+    if not isinstance(side, list):
         return 0
+    for item in side:
+        if isinstance(item, dict) and "rotation" in item:
+            try:
+                degrees = float(str(item["rotation"]))
+            except ValueError:
+                return 0
+            return round(degrees / 90) * 90 % 360 if math.isfinite(degrees) else 0
+    return 0
 
 
 async def probe(path: Path) -> ProbeResult:

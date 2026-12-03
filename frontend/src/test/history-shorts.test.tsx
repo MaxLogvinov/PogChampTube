@@ -116,3 +116,51 @@ describe("Навигатор", () => {
     expect(await screen.findByRole("heading", { name: "Страница не найдена" })).toBeInTheDocument();
   });
 });
+
+describe("Shorts player page", () => {
+  const detail = (isShort: boolean) => ({
+    ...card(A, isShort ? "Вертикальное" : "Горизонтальное", { is_short: isShort }),
+    description: "",
+    failure_reason: null,
+    moderation_state: null,
+    width: isShort ? 720 : 1280,
+    height: isShort ? 1280 : 720,
+    likes_count: 0,
+    comments_count: 3,
+    created_at: new Date().toISOString(),
+    channel_subscribers: 1,
+    hls_url: null,
+    can_edit: false,
+    viewer_reaction: null,
+    viewer_subscribed: false,
+  });
+
+  it("opens a Short by link with its title, channel and a link to comments", async () => {
+    mockApi((url) => {
+      if (url.endsWith(`/videos/${A}`)) return { status: 200, body: detail(true) };
+      if (url.includes("kind=shorts")) return page([]);
+      return anonymous(url, {});
+    });
+    renderApp(`/shorts/${A}`);
+    expect(await screen.findByRole("heading", { name: "Вертикальное" })).toBeInTheDocument();
+    expect(screen.getByRole("feed", { name: "Shorts" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("link", { name: "Комментарии (3)" })).toHaveAttribute(
+      "href",
+      `/watch?v=${A}`,
+    );
+  });
+
+  it("sends a regular video opened as /shorts/:id to the watch page", async () => {
+    mockApi((url) => {
+      if (url.endsWith(`/videos/${A}`)) return { status: 200, body: detail(false) };
+      if (url.includes("/comments")) return page([]);
+      if (url.includes("kind=shorts")) return page([]);
+      return anonymous(url, {});
+    });
+    renderApp(`/shorts/${A}`);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Горизонтальное" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("feed")).not.toBeInTheDocument();
+  });
+});

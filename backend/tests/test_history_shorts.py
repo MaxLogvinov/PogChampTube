@@ -23,7 +23,9 @@ pytestmark = pytest.mark.anyio
 Make = Callable[..., httpx.AsyncClient]
 
 
-async def set_dims(vid: uuid.UUID, width: int, height: int, duration: int) -> None:
+async def set_dims(
+    vid: uuid.UUID, width: int | None, height: int | None, duration: int | None
+) -> None:
     await sql(
         "UPDATE videos SET width = :w, height = :h, duration_s = :d WHERE id = :id",
         w=width,
@@ -121,9 +123,22 @@ async def test_is_short_and_shorts_clause_agree(make_client: Make) -> None:
             .scalars()
             .all()
         )
+        unknown = await make_video(oid, "not processed", status="processing")
+        await set_dims(unknown, None, None, None)
+        not_short = set(
+            (
+                await conn.execute(
+                    select(Video.id).where(Video.id.in_([*ids, unknown]), ~shorts_clause())
+                )
+            )
+            .scalars()
+            .all()
+        )
     shorts = {r.id for r in rows if is_short(SimpleNamespace(**r._mapping))}  # type: ignore[arg-type]
     assert shorts == in_sql
     assert len(shorts) == 4  # the two vertical sizes x {5 s, 180 s}
+    # The complement keeps rows with unknown sizes (NULL-safe), as is_short does.
+    assert not_short == (set(ids) - shorts) | {unknown}
 
 
 async def test_feed_kind_separates_shorts(make_client: Make) -> None:
@@ -174,3 +189,24 @@ async def test_phone_video_with_rotation_becomes_a_vertical_short(
     assert b"RESOLUTION=360x640" in master  # not squashed into 640x360
     thumb = worker_storage.get_object(Bucket="media", Key=f"v/{vid}/thumb.jpg")["Body"].read()
     assert Image.open(io.BytesIO(thumb)).size == (720, 1280)  # vertical cover for a Short
+
+
+@pytest.mark.parametrize(
+    ("stream", "expected"),
+    [
+        ({"side_data_list": [{"rotation": -90}]}, 270),
+        ({"side_data_list": [{"rotation": 90}]}, 90),
+        ({"side_data_list": [{"rotation": "180"}]}, 180),
+        ({"side_data_list": [{"rotation": "1e400"}]}, 0),  # inf: no OverflowError
+        ({"side_data_list": [{"rotation": "nan"}]}, 0),
+        ({"side_data_list": [{"rotation": "garbage"}]}, 0),
+        ({"side_data_list": "not a list"}, 0),
+        ({"tags": {"rotate": "90"}}, 0),  # legacy tag: ffmpeg does not autorotate by it
+        ({}, 0),
+    ],
+)
+def test_rotation_parsing_is_robust(stream: dict[str, object], expected: int) -> None:
+    # Security review: rotation comes from an untrusted file.
+    from app.worker.ffmpeg import _rotation
+
+    assert _rotation(stream) == expected

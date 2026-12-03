@@ -199,9 +199,7 @@ export function SearchResultCard({
           {video.channel.title}
         </Link>
         {/* Plain text: React escapes it (SEC-02). */}
-        {video.description_snippet && video.description_snippet !== "#shorts" && (
-          <p className={styles.snippet}>{video.description_snippet}</p>
-        )}
+        {video.description_snippet && <p className={styles.snippet}>{video.description_snippet}</p>}
       </div>
     </article>
   );

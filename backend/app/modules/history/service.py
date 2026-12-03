@@ -5,21 +5,15 @@ or hidden after it was watched disappears from the history instead of leaking it
 """
 
 import uuid
-from datetime import datetime
 
-from pydantic import BaseModel
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import pagination, policies
+from app.modules.history.schemas import HistoryItem
 from app.modules.users.models import User
 from app.modules.videos.models import Video, WatchHistory
-from app.modules.videos.presenters import VideoCard, video_card
-
-
-class HistoryItem(BaseModel):
-    video: VideoCard
-    watched_at: datetime
+from app.modules.videos.presenters import video_card
 
 
 async def list_history(

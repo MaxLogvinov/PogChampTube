@@ -9,7 +9,7 @@ import { ModerationPage } from "./pages/ModerationPage";
 import { PlaylistPage } from "./pages/PlaylistPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SearchPage } from "./pages/SearchPage";
-import { ShortsPage } from "./pages/ShortsPage";
+import { ShortsRoute } from "./pages/ShortsPage";
 import { UploadPage } from "./pages/UploadPage";
 import { WatchPage } from "./pages/WatchPage";
 import { ComingSoonPage, EmptySectionPage, NotFoundPage } from "./pages/StatusPages";
@@ -28,7 +28,7 @@ export function App() {
         <Route path="results" element={<SearchPage />} />
         <Route path="playlist" element={<PlaylistPage />} />
         <Route path="moderation" element={<ModerationPage />} />
-        <Route path="shorts/:id?" element={<ShortsPage />} />
+        <Route path="shorts/:id?" element={<ShortsRoute />} />
         <Route path="feed/history" element={<HistoryPage />} />
         <Route path="feed/subscriptions" element={<ComingSoonPage title="Подписки" />} />
         <Route path="feed/:section" element={<EmptySectionPage />} />
