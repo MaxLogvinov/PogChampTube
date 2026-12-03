@@ -14,7 +14,8 @@ import type { Video } from "../../api/videos";
 import { useMe } from "../../hooks/useAuth";
 import { formatCount } from "../../lib/format";
 import { Dialog } from "../ui/Dialog";
-import { DislikeIcon, LikeIcon, SaveIcon } from "../ui/icons";
+import { DislikeIcon, FlagIcon, LikeIcon, SaveIcon } from "../ui/icons";
+import { ReportDialog } from "./ReportDialog";
 import styles from "./Social.module.css";
 
 /** Like / dislike pill and "Сохранить" (to playlist), like under a YouTube video. */
@@ -25,6 +26,7 @@ export function VideoActions({ video }: { video: Video }) {
   const qc = useQueryClient();
   const [state, setState] = useState({ likes: video.likes_count, reaction: video.viewer_reaction });
   const [saving, setSaving] = useState(false);
+  const [reporting, setReporting] = useState(false);
 
   const react = useMutation({
     mutationFn: (value: "like" | "dislike") =>
@@ -70,7 +72,18 @@ export function VideoActions({ video }: { video: Video }) {
         <SaveIcon />
         Сохранить
       </button>
+      {!video.can_edit && (
+        <button
+          type="button"
+          className={styles.pill}
+          onClick={requireLogin(() => setReporting(true))}
+        >
+          <FlagIcon />
+          Пожаловаться
+        </button>
+      )}
       {saving && <SaveDialog videoId={video.id} onClose={() => setSaving(false)} />}
+      {reporting && <ReportDialog videoId={video.id} onClose={() => setReporting(false)} />}
     </>
   );
 }

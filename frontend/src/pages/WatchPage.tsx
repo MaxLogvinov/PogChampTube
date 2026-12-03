@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { ApiError } from "../api/client";
 import { getPlaylist, getRecommendations } from "../api/social";
 import { getVideo, recordView, type Video, videoKeys } from "../api/videos";
+import { StaffVideoBar } from "../components/moderation/StaffVideoBar";
 import { Player } from "../components/player/Player";
 import { Comments } from "../components/social/Comments";
 import { SubscribeButton } from "../components/social/SubscribeButton";
@@ -68,6 +69,7 @@ function Watch({ video, list }: { video: Video; list: string | null }) {
         ) : (
           <OwnerStatus video={video} />
         )}
+        <StaffVideoBar video={video} />
         <h1 className={styles.title}>{video.title}</h1>
         <div className={styles.actionsRow}>
           <div className={styles.owner}>

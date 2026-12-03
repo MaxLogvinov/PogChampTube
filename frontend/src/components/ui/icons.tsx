@@ -127,3 +127,15 @@ export const CheckIcon = (p: IconProps) => (
     <path d="m9.5 16.2-4.2-4.2-1.06 1.06 5.26 5.26L20.76 7.06 19.7 6 9.5 16.2Z" />
   </Icon>
 );
+
+export const FlagIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 21V3h1.5v1h12.2l-2.4 4.75L18.7 13.5H6.5V21H5Zm1.5-9h9.8l-1.65-3.25L16.3 5.5H6.5V12Z" />
+  </Icon>
+);
+
+export const ShieldIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 2 4 5v6.1c0 5 3.4 9.7 8 10.9 4.6-1.2 8-5.9 8-10.9V5l-8-3Zm6.5 9.1c0 4.2-2.8 8.1-6.5 9.3-3.7-1.2-6.5-5.1-6.5-9.3V6.04L12 3.6l6.5 2.44v5.06Z" />
+  </Icon>
+);
