@@ -467,14 +467,34 @@ async def test_owner_deleting_a_comment_under_own_video_is_not_moderation(
     assert await audit_rows("delete_comment") == []
 
 
-async def test_reports_keep_working_after_the_prepared_statement_goes_generic(
-    make_client: Make,
-) -> None:
-    # Pentest F3: ON CONFLICT ... WHERE status = $1 lost its partial index once Postgres
-    # switched the prepared statement to a generic plan (after 5 runs) -> 500.
+async def test_reports_work_with_generic_plans(make_client: Make) -> None:
+    # Pentest F3: ON CONFLICT ... WHERE status = $1 could not use the partial unique index
+    # once Postgres used a generic plan for the prepared statement (after 5 executions on a
+    # connection) -> 500. Forcing generic plans makes this deterministic.
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.core.config import get_settings
+    from app.modules.moderation import service as moderation
+    from app.modules.users.models import User
+
     _, oid = await signup(make_client, "owner")
     vid = await make_video(oid)
-    for i in range(8):
-        reporter, _ = await signup(make_client, f"reporter{i}")
-        assert (await report(reporter, vid)).status_code == 204, i
-        assert (await report(reporter, vid)).status_code == 409, i
+    reporters = [(await signup(make_client, f"reporter{i}"))[1] for i in range(3)]
+    engine = create_async_engine(
+        get_settings().database_url.get_secret_value(),
+        connect_args={"server_settings": {"plan_cache_mode": "force_generic_plan"}},
+    )
+    try:
+        sessions = async_sessionmaker(engine, expire_on_commit=False, autobegin=False)
+        async with sessions() as db:
+            for uid in reporters:
+                async with db.begin():
+                    actor = await db.get(User, uid)
+                assert actor is not None
+                await moderation.report_video(db, actor, vid, moderation.ReportIn(reason="spam"))
+                with pytest.raises(moderation.AlreadyReported):
+                    await moderation.report_video(
+                        db, actor, vid, moderation.ReportIn(reason="spam")
+                    )
+    finally:
+        await engine.dispose()

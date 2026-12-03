@@ -118,7 +118,8 @@ async def report_video(db: AsyncSession, actor: User, video_id: uuid.UUID, data:
                 index_elements=[Report.video_id, Report.reporter_id],
                 # A SQL literal, not a bound parameter: with a parameter Postgres can match
                 # the partial index only in custom plans, and after 5 executions of the
-                # prepared statement (generic plan) the insert failed (pentest F3).
+                # prepared statement (generic plan) the insert failed (pentest F3). Must stay
+                # identical to the index predicate (ReportStatus.open, migration 0005).
                 index_where=text("status = 'open'"),
             )
             .returning(Report.id)

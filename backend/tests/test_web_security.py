@@ -1,6 +1,7 @@
 """CSRF and error hygiene: acceptance criteria SEC-05…SEC-08, SEC-10."""
 
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
@@ -146,3 +147,16 @@ async def test_nul_characters_are_rejected_not_500(
     r = await client.request(method, url, json=body)
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "validation_error"
+
+
+async def test_escaped_backslash_u0000_text_is_allowed(make_client: Any) -> None:
+    # The visible text \u0000 (JSON "\u0000") is not a NUL and must not be rejected.
+    from tests.conftest import signup
+    from tests.test_social import make_video
+
+    c, oid = await signup(make_client, "writer")
+    vid = await make_video(oid)
+    text = "see \\u0000 in JSON"  # backslash, u, 0000: six visible characters, no NUL
+    r = await c.post(f"/api/v1/videos/{vid}/comments", json={"body": text})
+    assert r.status_code == 201, r.text
+    assert r.json()["body"] == text
