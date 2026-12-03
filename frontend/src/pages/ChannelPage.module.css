@@ -57,6 +57,7 @@
 
 .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
@@ -183,6 +184,7 @@
     height: 72px;
   }
 
+  /* Avatar sizes itself with inline styles, hence !important. */
   .avatar > * {
     width: 72px !important;
     height: 72px !important;

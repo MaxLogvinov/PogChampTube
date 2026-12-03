@@ -115,7 +115,8 @@ export function VideoCardSkeleton() {
 /** Loading placeholders for compact lists: search, playlists, recommendations (UI-04). */
 export function CompactVideoListSkeleton({ count = 6 }: { count?: number }) {
   return (
-    <div className={styles.skeletonList} aria-busy="true" aria-label="Загрузка">
+    <div className={styles.skeletonList} role="status" aria-busy="true">
+      <span className="visually-hidden">Загрузка…</span>
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className={styles.compact} aria-hidden="true">
           <div className={`${styles.thumb} ${styles.skeleton}`} />

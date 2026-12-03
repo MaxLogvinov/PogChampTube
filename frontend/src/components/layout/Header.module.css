@@ -236,9 +236,15 @@
     width: 48px;
   }
 
+  /* Icon-only buttons; the text stays as the accessible name (visually hidden, not display:none). */
   .createButton span,
   .signIn span {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .createButton,
@@ -253,18 +259,8 @@
     display: none;
   }
 
-  /* "Войти" becomes an icon button (the link keeps its accessible name from the text). */
   .signIn {
     padding: 0 8px;
-  }
-
-  .signIn span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   .header {

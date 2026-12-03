@@ -157,19 +157,17 @@
     padding: 0 0 24px;
   }
 
-  .player,
-  .placeholder {
-    border-radius: 0;
-  }
-
   /* Content gets a 12 px gutter; the player (first child) stays edge to edge. */
   .primary,
   .secondary {
     padding: 0 12px;
   }
 
+  /* (Player's own root has width: 100% and rounded corners: override both here.) */
   .primary > :first-child {
+    width: auto;
     margin: 0 -12px;
+    border-radius: 0;
   }
 
   /* Like the YouTube app: the action pills scroll sideways instead of widening the page. */
@@ -178,6 +176,7 @@
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
+    padding-block: 4px; /* room for focus rings: overflow clips them otherwise */
   }
 
   .actions > * {

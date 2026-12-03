@@ -14,6 +14,8 @@
 | `migrate`, `storage-init`, `bootstrap-admin` | миграции, бакеты и ключи, первый admin | одноразовые, при каждом `up` |
 | `seed` | демо-данные (профиль `seed`, запускает `deploy.sh`) | одноразовый |
 
+Тома: `pgdata` (БД), `garage` (файлы) — их бэкапить; `worker-scratch` — временные файлы транскодирования, бэкап не нужен.
+
 `docker compose ps` — все постоянные сервисы должны быть `healthy`.
 
 ## Логи
@@ -25,7 +27,7 @@ docker compose logs --since 1h worker                # за последний �
 
 - nginx пишет access-лог в stdout: адрес, метод, путь **без query string** (presigned-подписи и курсоры в лог не попадают), статус, время.
 - api и worker пишут свои логи сами. Пароли, токены сессий и ключи хранилища в логи не выводятся; ошибки ffmpeg — только хвост stderr, пользователю показывается общий текст.
-- Логи контейнеров ротируются: 5 файлов по 10 МБ на сервис (`docker-compose.yml`, `x-hardening.logging`).
+- Логи постоянных контейнеров ротируются: 5 файлов по 10 МБ на сервис (`docker-compose.yml`, `x-logging`).
 
 Проверки: `https://<host>/healthz` — процесс api жив (доступно снаружи). Готовность (есть ли связь с БД и хранилищем) — только изнутри, снаружи `/readyz` не отдаётся:
 
@@ -35,10 +37,13 @@ docker compose exec api python -c "import urllib.request as u; print(u.urlopen('
 
 ## Бэкап
 
-Данные живут в двух местах: PostgreSQL (всё, кроме файлов) и Garage (исходники и HLS). Бэкапить нужно оба, **в один момент времени**. Файл `.env` тоже нужен: без него ключи хранилища и пароли ролей БД не совпадут с данными. Храните `.env` отдельно от бэкапа данных и так же надёжно, как пароли.
+Данные живут в двух местах: PostgreSQL (всё, кроме файлов) и Garage (исходники и HLS). Бэкапить нужно оба, **в один момент времени**.
+
+Бэкап так же секретен, как `.env`: в дампе БД — email и хэши паролей, в снимке Garage — секреты S3-ключей `api` и `worker`. Права на файлы — только владельцу; за пределы хоста — только в зашифрованном виде. Файл `.env` тоже нужен: без него ключи хранилища и пароли ролей БД не совпадут с данными. Храните `.env` отдельно от бэкапа данных и так же надёжно, как пароли.
 
 ```bash
 # Вне репозитория: дамп с данными не должен оказаться рядом с git.
+umask 077
 B=${BACKUP_DIR:-$HOME/pogchamptube-backups}; mkdir -p "$B" && chmod 700 "$B"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 
@@ -52,6 +57,8 @@ docker compose exec -T postgres sh -c 'pg_dump -U postgres -Fc "$POSTGRES_DB"' >
 docker compose stop garage
 docker run --rm -v pogchamptube_garage:/data:ro -v "$B:/backup" alpine:3.22 \
     tar -czf "/backup/garage-$stamp.tar.gz" -C /data .
+
+sudo chown "$(id -u):$(id -g)" "$B/garage-$stamp.tar.gz"; chmod 600 "$B"/*-"$stamp".*
 
 # 4. Запустить обратно.
 docker compose up -d --wait nginx api worker
@@ -69,7 +76,12 @@ docker compose up -d --wait postgres      # пустая или старая Б�
 
 # PostgreSQL: пересоздать базу и залить дамп (роли создаёт init-скрипт на пустом томе).
 docker compose exec -T postgres sh -c 'dropdb -U postgres --if-exists "$POSTGRES_DB" && createdb -U postgres -O pct_owner "$POSTGRES_DB"'
-docker compose exec -T postgres sh -c 'pg_restore -U postgres -d "$POSTGRES_DB" --no-owner --role=pct_owner' < "$B/db-<stamp>.dump"
+# Права на саму базу дамп не переносит: вернуть их, как в infra/postgres/init-roles.sh.
+docker compose exec -T postgres sh -c 'psql -U postgres -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v db="$POSTGRES_DB" <<SQL
+REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"db" TO pct_api, pct_worker;
+SQL'
+docker compose exec -T postgres sh -c 'pg_restore -U postgres -d "$POSTGRES_DB" --no-owner --role=pct_owner --exit-on-error --single-transaction' < "$B/db-<stamp>.dump"
 
 # Garage: заменить содержимое тома.
 docker run --rm -v pogchamptube_garage:/data -v "$B:/backup:ro" alpine:3.22 \

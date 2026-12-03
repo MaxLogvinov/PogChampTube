@@ -45,7 +45,8 @@ function ChannelView({ handle }: { handle: string }) {
     return <p className={styles.empty}>Не удалось загрузить канал. Обновите страницу.</p>;
   if (!channel.data)
     return (
-      <div className={styles.page} aria-busy="true" aria-label="Загрузка">
+      <div className={styles.page} role="status" aria-busy="true">
+        <span className="visually-hidden">Загрузка…</span>
         <div className={styles.header} aria-hidden="true">
           <div className={`${styles.avatar} ${styles.skeletonAvatar}`} />
           <div className={styles.info}>
