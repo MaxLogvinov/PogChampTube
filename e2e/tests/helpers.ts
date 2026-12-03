@@ -1,11 +1,15 @@
 import { type APIRequestContext, type Page, expect } from "@playwright/test";
 
 export const SAMPLE = "fixtures/sample.mp4"; // relative to e2e/, where the runner starts
-export const PASSWORD = "e2e correct horse battery";
+// Random per run: accounts the tests leave behind never have a known password.
+export const PASSWORD = `e2e-${crypto.randomUUID()}`;
 
 /** A unique handle per run: tests never collide with each other or with demo data. */
 export const uniqueHandle = (prefix: string) =>
-  `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(0, 30);
+  `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`.slice(
+    0,
+    30,
+  );
 
 export async function registerViaUi(page: Page, handle: string) {
   await page.goto("/register");
@@ -26,15 +30,21 @@ export async function uploadViaUi(
   await page.goto("/upload");
   await page.getByLabel("Выбрать видеофайл").setInputFiles(SAMPLE);
   // UI-05: statuses change without a reload.
-  await expect(page.getByText(/Загрузка…|Загружено|Обработка|готово/)).toBeVisible();
+  await expect(
+    page.getByText(/Загрузка…|Загружено|Обработка|готово/),
+  ).toBeVisible();
   await page.getByLabel("Название (обязательно)").fill(title);
   await page.getByText(visibility, { exact: true }).click();
   await page.getByRole("button", { name: "Сохранить" }).click();
   await expect(page.getByText("Сохранено")).toBeVisible();
-  await expect(page.getByText("Видео обработано и готово к просмотру")).toBeVisible({
+  await expect(
+    page.getByText("Видео обработано и готово к просмотру"),
+  ).toBeVisible({
     timeout: 150_000,
   });
-  const href = await page.getByRole("link", { name: "Смотреть видео" }).getAttribute("href");
+  const href = await page
+    .getByRole("link", { name: "Смотреть видео" })
+    .getAttribute("href");
   const id = new URL(href!, "https://x").searchParams.get("v");
   expect(id).toBeTruthy();
   return id!;
@@ -42,5 +52,7 @@ export async function uploadViaUi(
 
 /** What the SPA sends on every API call (CSRF, ADR-0006). */
 export async function apiGet(request: APIRequestContext, path: string) {
-  return request.get(path, { headers: { "X-Requested-With": "XMLHttpRequest" } });
+  return request.get(path, {
+    headers: { "X-Requested-With": "XMLHttpRequest" },
+  });
 }

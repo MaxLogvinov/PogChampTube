@@ -7,7 +7,8 @@ Runs once as the one-shot compose service `seed` (`deploy.sh`, skipped with --no
 - likes, comments, subscriptions, playlists, reports and views go through the services too
   (counters, policies and audit behave exactly as in production);
 - idempotent: if the demo channels exist, nothing happens.
-All demo accounts share DEMO_PASSWORD from .env; deploy.sh prints the logins.
+Demo users share DEMO_PASSWORD, the demo moderator has DEMO_MODERATOR_PASSWORD (both in
+.env); deploy.sh prints the logins.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
@@ -41,7 +42,7 @@ from app.modules.reactions import service as reactions
 from app.modules.users.models import Channel, User, UserRole
 from app.modules.videos import service as videos
 from app.modules.videos import views
-from app.modules.videos.models import ModerationState, Video, VideoStatus, VideoVisibility
+from app.modules.videos.models import Video, VideoStatus, VideoVisibility
 from app.modules.videos.schemas import VideoCreateIn
 from app.worker import ffmpeg
 
@@ -123,13 +124,17 @@ COMMENTS = [
 REPLIES = ["Спасибо!", "Скоро будет, следите за каналом", "Рад, что пригодилось"]
 
 
-async def create_users(db: AsyncSession, password: str) -> dict[str, User]:
+async def create_users(db: AsyncSession, password: str, moderator_password: str) -> dict[str, User]:
     users: dict[str, User] = {}
     async with db.begin():
         for u in USERS:
             user = User(
                 email=f"{u.handle}@{EMAIL_DOMAIN}",
-                password_hash=await hash_password(password),
+                # The moderator has its own password: handing out the demo login must not
+                # hand out moderation rights (review M1).
+                password_hash=await hash_password(
+                    moderator_password if u.role == UserRole.moderator else password
+                ),
                 role=u.role,
             )
             user.channel = Channel(handle=u.handle, title=u.title, description=u.description)
@@ -165,7 +170,10 @@ async def upload(db: AsyncSession, owner: User, v: DemoVideo, index: int, tmp: P
     path.unlink()
     # The per-user in-flight limit (3) applies to the seed too. Wait for a free slot first:
     # a rejected call would roll back and expire every ORM object of this long session.
-    while await in_flight(db, owner.id) >= get_settings().max_in_flight:  # noqa: ASYNC110 - polls the DB
+    deadline = time.monotonic() + READY_TIMEOUT_S
+    while await in_flight(db, owner.id) >= get_settings().max_in_flight:
+        if time.monotonic() > deadline:
+            raise RuntimeError("demo videos are not being processed; is the worker up?")
         await asyncio.sleep(3)
     await videos.complete_upload(db, owner, vid)
     return vid
@@ -242,8 +250,8 @@ async def social(db: AsyncSession, users: dict[str, User], ids: dict[str, uuid.U
 
     # Anonymous views from documentation-only addresses (RFC 5737), one per IP per day.
     for title in public:
-        for n in range(rng.randint(3, 150)):
-            await views.record_view(db, None, ids[title], f"198.51.{n // 250}.{n % 250 + 1}")
+        for n in range(rng.randint(3, 150)):  # < 254 hosts of 198.51.100.0/24
+            await views.record_view(db, None, ids[title], f"198.51.100.{n + 1}")
 
     # Private video shared with one friend (VIS allowlist).
     await videos.grant_access(db, users["boris"], ids["Ночь в палатке под дождём"], "vera")
@@ -288,58 +296,44 @@ async def spread_dates(db: AsyncSession, ids: list[uuid.UUID]) -> None:
             await db.execute(
                 update(Video)
                 .where(Video.id == vid)
-                .values(published_at=func.now() - ago)
+                .values(published_at=func.now() - ago, created_at=func.now() - ago)
                 .execution_options(synchronize_session=False)
             )
 
 
 async def previous_run(db: AsyncSession) -> str:
-    """ "none", "complete" (the last step, hiding the spam video, is done) or "partial"."""
-    async with db.begin():
-        if not await db.scalar(select(Channel.id).where(Channel.handle == USERS[0].handle)):
-            return "none"
-        hidden = await db.scalar(
-            select(Video.id).where(
-                Video.title == SPAM_TITLE, Video.moderation_state == ModerationState.hidden
-            )
-        )
-    return "complete" if hidden else "partial"
-
-
-async def remove_demo(db: AsyncSession) -> None:
-    """Undo an interrupted run: delete demo videos through the service (their media is
-    removed by the worker), then the demo accounts (everything else cascades)."""
+    """ "none": no demo account and no demo handle is taken -> seed.
+    "loaded": all demo accounts exist (handle AND demo email) -> nothing to do.
+    "conflict": anything else (a real user took a demo handle, or a half-made demo) -> skip.
+    The seed never deletes anything: it cannot prove that data is its own (review H1)."""
     handles = [u.handle for u in USERS]
     async with db.begin():
-        owners = (
-            await db.scalars(
-                select(User).join(Channel, Channel.id == User.id).where(Channel.handle.in_(handles))
-            )
-        ).all()
-        owned = (
+        rows = (
             await db.execute(
-                select(Video.id, Video.channel_id).where(
-                    Video.channel_id.in_([o.id for o in owners])
-                )
+                select(Channel.handle, User.email)
+                .join(User, User.id == Channel.id)
+                .where(or_(Channel.handle.in_(handles), User.email.endswith("@" + EMAIL_DOMAIN)))
             )
         ).all()
-    by_id = {o.id: o for o in owners}
-    for vid, channel_id in owned:
-        await videos.delete_video(db, by_id[channel_id], vid)
-    async with db.begin():
-        await db.execute(delete(User).where(User.id.in_(list(by_id))))
+    if not rows:
+        return "none"
+    ours = {h for h, email in rows if email == f"{h}@{EMAIL_DOMAIN}"}
+    return "loaded" if ours == set(handles) and len(rows) == len(handles) else "conflict"
 
 
-async def seed(password: str) -> int:
+async def seed(password: str, moderator_password: str) -> int:
     async with get_sessionmaker()() as db:
         state = await previous_run(db)
-        if state == "complete":
+        if state == "loaded":
             log.info("demo data already loaded; nothing to do")
             return 0
-        if state == "partial":
-            log.warning("an earlier run was interrupted: removing its demo data and starting over")
-            await remove_demo(db)
-        users = await create_users(db, password)
+        if state == "conflict":
+            log.warning(
+                "demo handles or demo e-mails are already in use (registered by real users or "
+                "left by an interrupted seed); skipping demo data. Nothing was changed."
+            )
+            return 0
+        users = await create_users(db, password, moderator_password)
         log.info("created %d demo accounts", len(users))
         ids: dict[str, uuid.UUID] = {}
         with tempfile.TemporaryDirectory() as tmp:
@@ -355,11 +349,12 @@ async def seed(password: str) -> int:
 
 async def main() -> int:
     password = os.environ.get("DEMO_PASSWORD", "")
-    if len(password) < 12:
-        log.error("DEMO_PASSWORD (>= 12 chars) must be set")
+    moderator_password = os.environ.get("DEMO_MODERATOR_PASSWORD", "")
+    if len(password) < 12 or len(moderator_password) < 12 or password == moderator_password:
+        log.error("DEMO_PASSWORD and DEMO_MODERATOR_PASSWORD (>= 12 chars, different) must be set")
         return 1
     try:
-        return await seed(password)
+        return await seed(password, moderator_password)
     finally:
         await get_engine().dispose()
 

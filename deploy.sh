@@ -147,6 +147,7 @@ append_missing_env_keys() {
     [ -n "$(env_value ADMIN_EMAIL)" ] || { echo "ADMIN_EMAIL=admin@pogchamptube.local" >>.env; ADMIN_CREATED=1; }
     [ -n "$(env_value ADMIN_PASSWORD)" ] || { echo "ADMIN_PASSWORD=$(rand_hex 12)" >>.env; ADMIN_CREATED=1; }
     [ -n "$(env_value DEMO_PASSWORD)" ] || { echo "DEMO_PASSWORD=$(rand_hex 8)" >>.env; DEMO_CREATED=1; }
+    [ -n "$(env_value DEMO_MODERATOR_PASSWORD)" ] || { echo "DEMO_MODERATOR_PASSWORD=$(rand_hex 8)" >>.env; DEMO_CREATED=1; }
     chmod 600 .env
 }
 
@@ -201,8 +202,10 @@ VIEW_KEY_SECRET=$(rand_hex 32)
 ADMIN_EMAIL=admin@pogchamptube.local
 ADMIN_PASSWORD=$(rand_hex 12)
 
-# Shared password of the demo accounts created by the seed service (--no-seed skips them).
+# Demo accounts created by the seed service (--no-seed skips them). The demo moderator has
+# its own password: handing out the demo login must not hand out moderation rights.
 DEMO_PASSWORD=$(rand_hex 8)
+DEMO_MODERATOR_PASSWORD=$(rand_hex 8)
 EOF
     )
     chmod 600 .env
@@ -280,12 +283,15 @@ main() {
         printf '  email:    %s\n  password: %s\n' "$(env_value ADMIN_EMAIL)" "$(env_value ADMIN_PASSWORD)"
     fi
     if [ "$SEED" -eq 1 ]; then
-        printf '\n\033[1;33mDemo accounts\033[0m (anna, boris, vera, gleb, dina, moderator):\n'
+        printf '\n\033[1;33mDemo accounts\033[0m (anna, boris, vera, gleb, dina):\n'
         printf '  email:    <name>@demo.pogchamptube.local, e.g. anna@demo.pogchamptube.local\n'
+        printf '  demo moderator: moderator@demo.pogchamptube.local (separate password)\n'
         if [ "$DEMO_CREATED" -eq 1 ]; then
-            printf '  password: %s (shown once; also stored in .env as DEMO_PASSWORD)\n' "$(env_value DEMO_PASSWORD)"
+            printf '  password:           %s\n' "$(env_value DEMO_PASSWORD)"
+            printf '  moderator password: %s\n' "$(env_value DEMO_MODERATOR_PASSWORD)"
+            printf '  (shown once; also stored in .env as DEMO_PASSWORD / DEMO_MODERATOR_PASSWORD)\n'
         else
-            printf '  password: DEMO_PASSWORD in .env\n'
+            printf '  passwords: DEMO_PASSWORD / DEMO_MODERATOR_PASSWORD in .env\n'
         fi
     fi
 }

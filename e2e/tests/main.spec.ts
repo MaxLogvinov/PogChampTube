@@ -18,7 +18,9 @@ test("register, upload, watch, like and comment", async ({ page }) => {
   const id = await uploadViaUi(page, title);
 
   await page.goto(`/watch?v=${id}`);
-  await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: title }),
+  ).toBeVisible();
 
   // MED-09: hls.js loads the stream and the video actually plays.
   const video = page.locator("video");
@@ -28,7 +30,9 @@ test("register, upload, watch, like and comment", async ({ page }) => {
     return v.play();
   });
   await expect
-    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 30_000 })
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), {
+      timeout: 30_000,
+    })
     .toBeGreaterThan(0.5);
 
   // SOC-01: like, counter updates.

@@ -261,24 +261,29 @@ async def generate_demo_video(
 ) -> None:
     """A synthetic test-pattern clip with a caption and a sine tone. Only lavfi generators
     (no input file, no protocol access), so nothing untrusted is decoded here. The caption
-    goes through a text file with expansion off: no filter-graph escaping to get wrong."""
+    goes through a text file with expansion off: no filter-graph escaping to get wrong.
+    lavfi is the one input format outside FORMAT_WHITELIST: the graph is built only from the
+    constants above and integers, and the protocol whitelist still applies."""
     caption_file = dest.with_suffix(".txt")
     caption_file.write_text(caption, encoding="utf-8")
     video = (
-        f"{DEMO_PATTERNS[pattern]},hue=h={hue},"
+        f"{DEMO_PATTERNS[pattern]},hue=h={int(hue)},"
         f"drawtext=fontfile={DEMO_FONT}:textfile={caption_file}:expansion=none:fontsize=52:"
         "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=24:"
         "x=(w-text_w)/2:y=h-text_h-80"
     )
-    await run(
-        [
-            "ffmpeg", "-nostdin", "-y", "-v", "error",
-            "-f", "lavfi", "-i", video,
-            "-f", "lavfi", "-i", f"sine=frequency={tone_hz}:sample_rate=48000",
-            "-t", str(duration_s), "-shortest",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(dest),
-        ],
-        timeout_s=120,
-    )  # fmt: skip
-    caption_file.unlink()
+    try:
+        await run(
+            [
+                "ffmpeg", "-nostdin", "-y", "-v", "error",
+                "-protocol_whitelist", "file,pipe", "-f", "lavfi", "-i", video,
+                "-protocol_whitelist", "file,pipe", "-f", "lavfi",
+                "-i", f"sine=frequency={int(tone_hz)}:sample_rate=48000",
+                "-t", str(int(duration_s)), "-shortest",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(dest),
+            ],
+            timeout_s=120,
+        )  # fmt: skip
+    finally:
+        caption_file.unlink(missing_ok=True)
