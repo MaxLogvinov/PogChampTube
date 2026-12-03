@@ -38,6 +38,13 @@ async def _wipe() -> None:
         await conn.execute(text("DELETE FROM jobs"))
         # cascades to channels, sessions, videos and the allowlist
         await conn.execute(text("DELETE FROM users"))
+    # The audit log is append-only for pct_api (threat R1): only the owner may clear it.
+    owner = create_async_engine(os.environ["OWNER_DATABASE_URL"])
+    try:
+        async with owner.begin() as conn:
+            await conn.execute(text("DELETE FROM moderation_actions"))
+    finally:
+        await owner.dispose()
 
 
 @pytest.fixture(autouse=True)

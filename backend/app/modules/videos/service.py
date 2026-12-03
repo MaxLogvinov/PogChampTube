@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import policies, storage
 from app.core.config import get_settings
 from app.core.errors import AppError, Conflict, NotFound
+from app.modules.moderation import audit
+from app.modules.moderation.models import Report, ReportStatus
 from app.modules.reactions.models import VideoReaction
 from app.modules.subscriptions.models import Subscription
 from app.modules.users.models import Channel, User
@@ -101,8 +103,13 @@ async def _is_allowed(db: AsyncSession, actor: User | None, video: Video) -> boo
     return found is not None
 
 
-async def _has_open_report(db: AsyncSession, video: Video) -> bool:
-    return False  # reports arrive in stage 6 (moderation)
+async def has_open_report(db: AsyncSession, video: Video) -> bool:
+    found = await db.scalar(
+        select(Report.id)
+        .where(Report.video_id == video.id, Report.status == ReportStatus.open)
+        .limit(1)
+    )
+    return found is not None
 
 
 def _to_out(
@@ -241,7 +248,7 @@ async def complete_upload(db: AsyncSession, actor: User, video_id: uuid.UUID) ->
 async def access(db: AsyncSession, actor: User | None, video: Video) -> tuple[bool, bool]:
     """(can_view, can_play) for `actor` — the single entry point other modules use."""
     is_allowed = await _is_allowed(db, actor, video)
-    has_report = await _has_open_report(db, video)
+    has_report = await has_open_report(db, video)
     kwargs = {"is_allowed": is_allowed, "has_open_report": has_report}
     return (
         policies.can_view_video(actor, video, **kwargs),
@@ -265,6 +272,9 @@ async def get_video(db: AsyncSession, actor: User | None, video_id: uuid.UUID) -
         can_view, can_play = await access(db, actor, video)
         if not can_view:
             raise NotFound()
+        if actor is not None and policies.staff_view_is_audited(actor, video):
+            # Staff opened someone's private or hidden video: leave a trace (MOD-08).
+            await audit.record_view(db, actor, video.id)
         reaction, subscribed = None, False
         if actor is not None:
             reaction = await db.scalar(

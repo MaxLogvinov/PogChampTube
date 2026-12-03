@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select
 
+from app.modules.moderation.models import Report, ReportStatus
 from app.modules.playlists.models import PlaylistVisibility
 from app.modules.users.models import UserRole
 from app.modules.videos.models import (
@@ -103,8 +104,8 @@ def listed_videos_clause() -> ColumnElement[bool]:
 
 
 def viewable_videos_clause(actor: User | None) -> ColumnElement[bool]:
-    """SQL form of `can_view_video` (with has_open_report=False until reports exist).
-    Used for playlist items. A parity test checks it against the function (VIS-11)."""
+    """SQL form of `can_view_video`, open reports included. Used for playlist items.
+    A parity test checks it against the function on the whole matrix (VIS-11)."""
     playable_by_anyone = and_(
         Video.status == VideoStatus.ready,
         Video.moderation_state == ModerationState.ok,
@@ -118,10 +119,14 @@ def viewable_videos_clause(actor: User | None) -> ColumnElement[bool]:
         )
     )
     if actor.role in STAFF_ROLES:
+        reported = exists(
+            select(Report.id).where(Report.video_id == Video.id, Report.status == ReportStatus.open)
+        )
         staff_sees = or_(
             Video.moderation_state == ModerationState.hidden,
             Video.status != VideoStatus.ready,
             Video.visibility != VideoVisibility.private,
+            reported,
         )
         return or_(Video.channel_id == actor.id, staff_sees)
     return or_(
@@ -207,3 +212,68 @@ def can_add_to_playlist(actor: User | None, video: Video, *, can_view: bool) -> 
     if actor is None or not can_view:
         return False
     return is_owner(actor, video) or video.visibility == VideoVisibility.public
+
+
+# --- moderation & administration (MOD-*, ADM-*) ---
+
+
+def can_moderate(actor: User | None) -> bool:
+    """Report queue, hiding/restoring videos, banning regular users."""
+    return is_staff(actor)
+
+
+def comment_deletion_is_moderation(actor: User, comment: Comment, video: Video) -> bool:
+    """Staff removing someone else's comment under someone else's video (CMT-07); an owner
+    tidying their own video is not a moderation action."""
+    return is_staff(actor) and actor.id != comment.user_id and not is_owner(actor, video)
+
+
+def can_moderate_video(actor: User | None, video: Video, *, has_open_report: bool) -> bool:
+    """Hide / restore / reject reports only on a video staff may see: a private one only
+    while it is reported (MOD-08). Otherwise hiding it would open it to staff."""
+    return can_moderate(actor) and can_view_video(
+        actor, video, is_allowed=False, has_open_report=has_open_report
+    )
+
+
+def can_ban(actor: User | None, target: User) -> bool:
+    """Moderators ban users; admins also ban moderators. Nobody bans an admin or
+    themselves (MOD-06, ADM-05)."""
+    if actor is None or target.id == actor.id or target.role == UserRole.admin:
+        return False
+    if actor.role == UserRole.admin:
+        return True
+    return actor.role == UserRole.moderator and target.role == UserRole.user
+
+
+def can_change_role(actor: User | None, target: User, new_role: UserRole) -> bool:
+    """Only an admin, never for themselves, and only user <-> moderator: the admin role
+    is created at deploy time, never granted through the API (ADM-02, ADM-05)."""
+    return (
+        actor is not None
+        and actor.role == UserRole.admin
+        and target.id != actor.id
+        and target.role != UserRole.admin
+        and new_role in {UserRole.user, UserRole.moderator}
+    )
+
+
+def is_admin(actor: User | None) -> bool:
+    """Role management and the audit log are admin-only (ADM-05, MOD-07)."""
+    return actor is not None and actor.role == UserRole.admin
+
+
+def can_view_audit_log(actor: User | None) -> bool:
+    return is_admin(actor)
+
+
+def staff_view_is_audited(actor: User | None, video: Video) -> bool:
+    """Staff opening someone's private or hidden video leaves a trace (MOD-08)."""
+    return (
+        is_staff(actor)
+        and not is_owner(actor, video)
+        and (
+            video.visibility == VideoVisibility.private
+            or video.moderation_state == ModerationState.hidden
+        )
+    )

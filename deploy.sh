@@ -139,11 +139,21 @@ validate_host() {
 
 rand_hex() { openssl rand -hex "$1"; }
 
+ADMIN_CREATED=0
+
+# Keys added in later versions that are safe to add to an existing .env (not tied to volumes).
+append_missing_env_keys() {
+    [ -n "$(env_value ADMIN_EMAIL)" ] || { echo "ADMIN_EMAIL=admin@pogchamptube.local" >>.env; ADMIN_CREATED=1; }
+    [ -n "$(env_value ADMIN_PASSWORD)" ] || { echo "ADMIN_PASSWORD=$(rand_hex 12)" >>.env; ADMIN_CREATED=1; }
+    chmod 600 .env
+}
+
 REQUIRED_ENV_KEYS="PUBLIC_HOST PUBLIC_ORIGIN POSTGRES_DB POSTGRES_PASSWORD PG_OWNER_PASSWORD PG_API_PASSWORD PG_WORKER_PASSWORD GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN GARAGE_METRICS_TOKEN S3_API_KEY_ID S3_API_SECRET S3_WORKER_KEY_ID S3_WORKER_SECRET VIEW_KEY_SECRET"
 
 generate_env() {
     if [ -f .env ]; then
         log "Keeping the existing .env (secrets are never regenerated: they must match the data volumes)"
+        append_missing_env_keys
         local key
         for key in $REQUIRED_ENV_KEYS; do
             [ -n "$(env_value "$key")" ] ||
@@ -184,9 +194,14 @@ S3_WORKER_KEY_ID=GK$(rand_hex 12)
 S3_WORKER_SECRET=$(rand_hex 32)
 
 VIEW_KEY_SECRET=$(rand_hex 32)
+
+# First admin (ADM-01): created once by the bootstrap-admin service, never reset.
+ADMIN_EMAIL=admin@pogchamptube.local
+ADMIN_PASSWORD=$(rand_hex 12)
 EOF
     )
     chmod 600 .env
+    ADMIN_CREATED=1
 }
 
 generate_cert() {
@@ -252,6 +267,11 @@ main() {
     printf '\n\033[1;32mPogChampTube is up:\033[0m https://%s\n' "$HOST"
     printf '  API docs: https://%s/docs/\n' "$HOST"
     printf '  The certificate is self-signed: accept the browser warning once (ADR-0005).\n'
+    if [ "$ADMIN_CREATED" -eq 1 ]; then
+        # Printed only when generated; the credentials also stay in .env (chmod 600).
+        printf '\n\033[1;33mAdmin account (shown once; also stored in .env):\033[0m\n'
+        printf '  email:    %s\n  password: %s\n' "$(env_value ADMIN_EMAIL)" "$(env_value ADMIN_PASSWORD)"
+    fi
 }
 
 main

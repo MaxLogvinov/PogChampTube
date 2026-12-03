@@ -514,12 +514,28 @@ async def test_viewable_clause_matches_can_view_video(make_client: Make) -> None
     ]
     for vid in ids:
         await sql("INSERT INTO video_access (video_id, user_id) VALUES (:v, :u)", v=vid, u=friend)
+    reported = set(ids[::2])  # MOD-08: an open report opens private videos to staff
+    for vid in reported:
+        await sql(
+            "INSERT INTO reports (id, video_id, reporter_id, reason) "
+            "VALUES (gen_random_uuid(), :v, :u, 'spam')",
+            v=vid,
+            u=stranger,
+        )
+    # A closed report changes nothing.
+    await sql(
+        "INSERT INTO reports (id, video_id, reporter_id, reason, status) "
+        "VALUES (gen_random_uuid(), :v, :u, 'spam', 'rejected')",
+        v=ids[1],
+        u=stranger,
+    )
     actors: dict[str, Any] = {
         "anon": None,
         "owner": SimpleNamespace(id=oid, role=UserRole.user),
         "friend": SimpleNamespace(id=friend, role=UserRole.user),
         "stranger": SimpleNamespace(id=stranger, role=UserRole.user),
         "moderator": SimpleNamespace(id=uuid.uuid4(), role=UserRole.moderator),
+        "admin": SimpleNamespace(id=uuid.uuid4(), role=UserRole.admin),
     }
     async with get_engine().connect() as conn:
         rows = (await conn.execute(select(Video.__table__).where(Video.id.in_(ids)))).all()
@@ -536,7 +552,10 @@ async def test_viewable_clause_matches_can_view_video(make_client: Make) -> None
             for row in rows:
                 video: Any = row  # a Row has every attribute the policy reads
                 expected = policies.can_view_video(
-                    actor, video, is_allowed=name == "friend", has_open_report=False
+                    actor,
+                    video,
+                    is_allowed=name == "friend",
+                    has_open_report=row.id in reported,
                 )
                 assert (row.id in in_sql) == expected, (name, row.title)
 

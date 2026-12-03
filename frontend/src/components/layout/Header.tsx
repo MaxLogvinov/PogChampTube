@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
+import { isStaff } from "../../api/moderation";
 import { useLogout, useMe } from "../../hooks/useAuth";
 import { type ThemeChoice, useTheme } from "../../hooks/useTheme";
 import { Avatar } from "../ui/Avatar";
@@ -11,6 +12,7 @@ import {
   LogoutIcon,
   MenuIcon,
   SearchIcon,
+  ShieldIcon,
   ThemeIcon,
   UserIcon,
 } from "../ui/icons";
@@ -223,6 +225,22 @@ function AccountMenu() {
               </Link>
             </div>
           </div>
+          {isStaff(me) && (
+            <>
+              <hr className={styles.menuDivider} />
+              <Link
+                to="/moderation"
+                role="menuitem"
+                className={styles.menuItem}
+                onClick={() => setOpen(false)}
+              >
+                <span className={styles.menuCheck}>
+                  <ShieldIcon />
+                </span>
+                Модерация
+              </Link>
+            </>
+          )}
           <hr className={styles.menuDivider} />
           <div className={styles.menuTitle}>Тема</div>
           <ThemeOptions />

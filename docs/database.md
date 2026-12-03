@@ -283,8 +283,10 @@ PK `(subscriber_id, channel_id)`, FK → users / channels ON DELETE CASCADE, `CH
 
 `UNIQUE (video_id, reporter_id) WHERE status = 'open'` (частичный уникальный индекс): одна открытая жалоба от пользователя на видео. Сервис вставляет с `ON CONFLICT (video_id, reporter_id) WHERE status = 'open' DO NOTHING RETURNING id`, и отсутствие строки означает 409. Индекс очереди: `(status, created_at)`.
 
-### moderation_actions (аудит-лог; у приложения нет кода, который его меняет или удаляет)
-id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `restore_video`, `ban_user`, `unban_user`, `change_role`, `resolve_report`, `reject_report`, `delete_comment`, `view_video`), `target_type` (`video`, `user`, `comment`, `report`), `target_id uuid`, `reason text ≤ 1000`, `details jsonb` (например, `{"from": "user", "to": "moderator"}`), `created_at`. Индекс `(created_at DESC)`. Записывается в той же транзакции, что и само действие.
+### moderation_actions (аудит-лог: только добавление)
+id PK, `actor_id` FK → users ON DELETE SET NULL, `action` (`hide_video`, `restore_video`, `ban_user`, `unban_user`, `change_role`, `resolve_report`, `reject_report`, `delete_comment`, `view_video`), `target_type` (`video`, `user`, `comment`, `report`), `target_id uuid`, `reason text ≤ 1000`, `details jsonb` (например, `{"from": "user", "to": "moderator"}`), `created_at`. Индекс `(created_at DESC, id DESC)` под keyset-пагинацию журнала. Записывается в той же транзакции, что и само действие. У роли `pct_api` отозваны `UPDATE`, `DELETE`, `TRUNCATE` на таблицу (миграция 0005): даже через SQL-инъекцию API не может переписать журнал. `ON DELETE SET NULL` при этом работает, потому что ссылочные действия выполняются от владельца таблицы.
+
+Персонал видит private-видео только при открытой жалобе на него: это условие входит в `viewable_videos_clause` для mod/admin и в `can_view_video`; их совпадение проверяет тест VIS-11 на полной матрице. Каждое открытие private- или hidden-видео персоналом пишет `view_video`.
 
 ### jobs
 | Колонка | Тип | Ограничения |
