@@ -252,7 +252,18 @@ start_stack() {
     log "Building images and starting the stack (this takes a few minutes the first time)"
     # Waiting on the long-running services; one-shot jobs (migrate, storage-init) are awaited
     # through depends_on: service_completed_successfully.
-    docker_cmd compose up -d --build --wait --wait-timeout 300 nginx api worker
+    # Builds download base images and OS/npm/PyPI packages: on a flaky network one of them can
+    # time out. Retry; finished layers are cached, so each attempt resumes where it stopped.
+    local attempt
+    for attempt in 1 2 3 4; do
+        if docker_cmd compose up -d --build --wait --wait-timeout 300 nginx api worker; then
+            return
+        fi
+        [ "$attempt" -lt 4 ] || break
+        log "Build or start failed (attempt $attempt of 4; often a network hiccup) — retrying in 20 s"
+        sleep 20
+    done
+    die "the stack did not start; see the output above and 'docker compose logs'"
 }
 
 seed() {
