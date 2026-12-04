@@ -1,0 +1,1263 @@
+diff --git a/.env.example b/.env.example
+index 8bc266c..5515cee 100644
+--- a/.env.example
++++ b/.env.example
+@@ -23,3 +23,7 @@ S3_WORKER_SECRET=
+ 
+ # HMAC secret for anonymous view de-duplication keys (database.md, video_views).
+ VIEW_KEY_SECRET=
++
++# First admin (ADM-01), created by the bootstrap-admin service; the password is never reset.
++ADMIN_EMAIL=
++ADMIN_PASSWORD=
+diff --git a/backend/app/core/policies.py b/backend/app/core/policies.py
+index abba52b..54d8f4a 100644
+--- a/backend/app/core/policies.py
++++ b/backend/app/core/policies.py
+@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
+ 
+ from sqlalchemy import ColumnElement, and_, exists, or_, select
+ 
++from app.modules.moderation.models import Report, ReportStatus
+ from app.modules.playlists.models import PlaylistVisibility
+ from app.modules.users.models import UserRole
+ from app.modules.videos.models import (
+@@ -103,8 +104,8 @@ def listed_videos_clause() -> ColumnElement[bool]:
+ 
+ 
+ def viewable_videos_clause(actor: User | None) -> ColumnElement[bool]:
+-    """SQL form of `can_view_video` (with has_open_report=False until reports exist).
+-    Used for playlist items. A parity test checks it against the function (VIS-11)."""
++    """SQL form of `can_view_video`, open reports included. Used for playlist items.
++    A parity test checks it against the function on the whole matrix (VIS-11)."""
+     playable_by_anyone = and_(
+         Video.status == VideoStatus.ready,
+         Video.moderation_state == ModerationState.ok,
+@@ -118,10 +119,14 @@ def viewable_videos_clause(actor: User | None) -> ColumnElement[bool]:
+         )
+     )
+     if actor.role in STAFF_ROLES:
++        reported = exists(
++            select(Report.id).where(Report.video_id == Video.id, Report.status == ReportStatus.open)
++        )
+         staff_sees = or_(
+             Video.moderation_state == ModerationState.hidden,
+             Video.status != VideoStatus.ready,
+             Video.visibility != VideoVisibility.private,
++            reported,
+         )
+         return or_(Video.channel_id == actor.id, staff_sees)
+     return or_(
+@@ -207,3 +212,54 @@ def can_add_to_playlist(actor: User | None, video: Video, *, can_view: bool) ->
+     if actor is None or not can_view:
+         return False
+     return is_owner(actor, video) or video.visibility == VideoVisibility.public
++
++
++# --- moderation & administration (MOD-*, ADM-*) ---
++
++
++def can_moderate(actor: User | None) -> bool:
++    """Report queue, hiding/restoring videos, banning regular users."""
++    return is_staff(actor)
++
++
++def can_ban(actor: User | None, target: User) -> bool:
++    """Moderators ban users; admins also ban moderators. Nobody bans an admin or
++    themselves (MOD-06, ADM-05)."""
++    if actor is None or target.id == actor.id or target.role == UserRole.admin:
++        return False
++    if actor.role == UserRole.admin:
++        return True
++    return actor.role == UserRole.moderator and target.role == UserRole.user
++
++
++def can_change_role(actor: User | None, target: User, new_role: UserRole) -> bool:
++    """Only an admin, never for themselves, and only user <-> moderator: the admin role
++    is created at deploy time, never granted through the API (ADM-02, ADM-05)."""
++    return (
++        actor is not None
++        and actor.role == UserRole.admin
++        and target.id != actor.id
++        and target.role != UserRole.admin
++        and new_role in {UserRole.user, UserRole.moderator}
++    )
++
++
++def is_admin(actor: User | None) -> bool:
++    """Role management and the audit log are admin-only (ADM-05, MOD-07)."""
++    return actor is not None and actor.role == UserRole.admin
++
++
++def can_view_audit_log(actor: User | None) -> bool:
++    return is_admin(actor)
++
++
++def staff_view_is_audited(actor: User | None, video: Video) -> bool:
++    """Staff opening someone's private or hidden video leaves a trace (MOD-08)."""
++    return (
++        is_staff(actor)
++        and not is_owner(actor, video)
++        and (
++            video.visibility == VideoVisibility.private
++            or video.moderation_state == ModerationState.hidden
++        )
++    )
+diff --git a/backend/app/main.py b/backend/app/main.py
+index 4aaec4f..5cf485c 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -12,6 +12,7 @@ from app.modules.feed.router import router as feed_router
+ from app.modules.health.router import router as health_router
+ from app.modules.images.router import router as images_router
+ from app.modules.media_auth.router import router as media_auth_router
++from app.modules.moderation.router import router as moderation_router
+ from app.modules.playlists.router import router as playlists_router
+ from app.modules.reactions.router import router as reactions_router
+ from app.modules.videos.router import router as videos_router
+@@ -44,6 +45,7 @@ def create_app() -> FastAPI:
+     app.include_router(playlists_router)
+     app.include_router(feed_router)
+     app.include_router(images_router)
++    app.include_router(moderation_router)
+     return app
+ 
+ 
+diff --git a/backend/app/models.py b/backend/app/models.py
+index 23f4883..cb5243a 100644
+--- a/backend/app/models.py
++++ b/backend/app/models.py
+@@ -4,6 +4,7 @@ from app.core.db import Base
+ from app.modules.auth.models import Session
+ from app.modules.comments.models import Comment
+ from app.modules.images.models import ImageUpload
++from app.modules.moderation.models import AuditEntry, Report
+ from app.modules.playlists.models import Playlist, PlaylistItem
+ from app.modules.reactions.models import VideoReaction
+ from app.modules.subscriptions.models import Subscription
+@@ -12,6 +13,7 @@ from app.modules.videos.models import Video, VideoAccess, VideoView
+ from app.worker.models import Job
+ 
+ __all__ = [
++    "AuditEntry",
+     "Base",
+     "Channel",
+     "Comment",
+@@ -19,6 +21,7 @@ __all__ = [
+     "Job",
+     "Playlist",
+     "PlaylistItem",
++    "Report",
+     "Session",
+     "Subscription",
+     "User",
+diff --git a/backend/app/modules/comments/service.py b/backend/app/modules/comments/service.py
+index 01009a2..bfe6b4f 100644
+--- a/backend/app/modules/comments/service.py
++++ b/backend/app/modules/comments/service.py
+@@ -13,6 +13,8 @@ from app.core import pagination, policies
+ from app.core.errors import AppError, NotFound
+ from app.modules.auth.schemas import ChannelBrief
+ from app.modules.comments.models import Comment
++from app.modules.moderation import audit
++from app.modules.moderation.models import ModerationAction
+ from app.modules.users.models import Channel, User
+ from app.modules.videos import service as videos
+ from app.modules.videos.models import Video
+@@ -183,6 +185,10 @@ async def delete_comment(db: AsyncSession, actor: User, comment_id: uuid.UUID) -
+             .returning(Comment.id)
+             .execution_options(synchronize_session=False)
+         )
++        if deleted is not None and policies.is_staff(actor) and actor.id != comment.user_id:
++            audit.record(
++                db, actor, ModerationAction.delete_comment, "comment", comment.id
++            )  # CMT-07
+         if deleted is not None:
+             await db.execute(
+                 update(Video)
+diff --git a/backend/app/modules/media_auth/service.py b/backend/app/modules/media_auth/service.py
+index 7072830..924e13c 100644
+--- a/backend/app/modules/media_auth/service.py
++++ b/backend/app/modules/media_auth/service.py
+@@ -13,6 +13,7 @@ from sqlalchemy.orm import raiseload
+ 
+ from app.core import policies, storage
+ from app.core.config import get_settings
++from app.modules.moderation.models import Report, ReportStatus
+ from app.modules.users.models import User
+ from app.modules.videos.models import Video, VideoAccess
+ 
+@@ -55,7 +56,19 @@ async def authorize(db: AsyncSession, actor: User | None, original_uri: str) ->
+             )
+             is not None
+         )
+-        if not policies.can_play_video(actor, video, is_allowed=is_allowed, has_open_report=False):
++        # Only staff need the report lookup (private videos under review): keep the hot path
++        # (every HLS segment of every viewer) at the queries it already had.
++        has_report = policies.is_staff(actor) and (
++            await db.scalar(
++                select(Report.id)
++                .where(Report.video_id == video_id, Report.status == ReportStatus.open)
++                .limit(1)
++            )
++            is not None
++        )
++        if not policies.can_play_video(
++            actor, video, is_allowed=is_allowed, has_open_report=has_report
++        ):
+             return None
+         key = f"v/{video_id}/{rest}"
+         # A custom thumbnail is servable only while it is the current one.
+diff --git a/backend/app/modules/moderation/__init__.py b/backend/app/modules/moderation/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/backend/app/modules/moderation/audit.py b/backend/app/modules/moderation/audit.py
+new file mode 100644
+index 0000000..3007e7e
+--- /dev/null
++++ b/backend/app/modules/moderation/audit.py
+@@ -0,0 +1,32 @@
++"""Write to the moderation audit log — always inside the transaction of the action itself,
++so an action and its audit entry commit or roll back together (MOD-07, threat R1)."""
++
++import uuid
++from typing import Any
++
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.modules.moderation.models import AuditEntry, ModerationAction
++from app.modules.users.models import User
++
++
++def record(
++    db: AsyncSession,
++    actor: User,
++    action: ModerationAction,
++    target_type: str,
++    target_id: uuid.UUID,
++    *,
++    reason: str = "",
++    details: dict[str, Any] | None = None,
++) -> None:
++    db.add(
++        AuditEntry(
++            actor_id=actor.id,
++            action=action,
++            target_type=target_type,
++            target_id=target_id,
++            reason=reason[:1000],
++            details=details or {},
++        )
++    )
+diff --git a/backend/app/modules/moderation/models.py b/backend/app/modules/moderation/models.py
+new file mode 100644
+index 0000000..bed5e4f
+--- /dev/null
++++ b/backend/app/modules/moderation/models.py
+@@ -0,0 +1,99 @@
++"""Reports and the moderation audit log (docs/database.md)."""
++
++import enum
++import uuid
++from datetime import datetime
++from typing import Any
++
++from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Index, Text, text
++from sqlalchemy.dialects.postgresql import JSONB
++from sqlalchemy.orm import Mapped, mapped_column
++
++from app.core.db import Base, CreatedAtMixin
++
++
++class ReportReason(enum.StrEnum):
++    spam = "spam"
++    violence = "violence"
++    sexual = "sexual"
++    hate = "hate"
++    copyright = "copyright"
++    other = "other"
++
++
++class ReportStatus(enum.StrEnum):
++    open = "open"
++    resolved = "resolved"
++    rejected = "rejected"
++
++
++class Report(CreatedAtMixin, Base):
++    __tablename__ = "reports"
++    __table_args__ = (
++        CheckConstraint("length(details) <= 1000", name="details_length"),
++        # One open report per user per video (MOD-01).
++        Index(
++            "uq_reports_open_per_user",
++            "video_id",
++            "reporter_id",
++            unique=True,
++            postgresql_where=text("status = 'open'"),
++        ),
++        Index("ix_reports_queue", "status", "created_at"),
++    )
++
++    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
++    video_id: Mapped[uuid.UUID] = mapped_column(
++        ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
++    )
++    reporter_id: Mapped[uuid.UUID] = mapped_column(
++        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
++    )
++    reason: Mapped[ReportReason] = mapped_column(
++        Enum(ReportReason, name="report_reason"), nullable=False
++    )
++    details: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
++    status: Mapped[ReportStatus] = mapped_column(
++        Enum(ReportStatus, name="report_status"),
++        nullable=False,
++        default=ReportStatus.open,
++        server_default=ReportStatus.open.value,
++    )
++    resolved_by: Mapped[uuid.UUID | None] = mapped_column(
++        ForeignKey("users.id", ondelete="SET NULL")
++    )
++    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
++
++
++class ModerationAction(enum.StrEnum):
++    hide_video = "hide_video"
++    restore_video = "restore_video"
++    ban_user = "ban_user"
++    unban_user = "unban_user"
++    change_role = "change_role"
++    resolve_report = "resolve_report"
++    reject_report = "reject_report"
++    delete_comment = "delete_comment"
++    view_video = "view_video"
++
++
++class AuditEntry(CreatedAtMixin, Base):
++    """Append-only: the application has no code that updates or deletes these rows (R1)."""
++
++    __tablename__ = "moderation_actions"
++    __table_args__ = (
++        CheckConstraint("length(reason) <= 1000", name="reason_length"),
++        Index("ix_moderation_actions_created", text("created_at DESC"), text("id DESC")),
++    )
++
++    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
++    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
++    action: Mapped[ModerationAction] = mapped_column(
++        Enum(ModerationAction, name="moderation_action"), nullable=False
++    )
++    target_type: Mapped[str] = mapped_column(Text, nullable=False)  # video | user | comment
++    target_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
++    reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
++    details: Mapped[dict[str, Any]] = mapped_column(
++        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
++    )
+diff --git a/backend/app/modules/moderation/router.py b/backend/app/modules/moderation/router.py
+new file mode 100644
+index 0000000..89177e1
+--- /dev/null
++++ b/backend/app/modules/moderation/router.py
+@@ -0,0 +1,158 @@
++"""HTTP layer for reports, moderation and administration."""
++
++import uuid
++from typing import Annotated
++
++from fastapi import APIRouter, Depends, Path, Response, status
++from pydantic import BaseModel
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.core.db import get_db
++from app.core.errors import responses
++from app.core.pagination import Cursor, Limit, Page
++from app.core.security import CurrentUser
++from app.modules.moderation import service
++from app.modules.moderation.service import (
++    ActionIn,
++    AuditOut,
++    QueueItem,
++    ReportIn,
++    RoleIn,
++    UserOut,
++)
++from app.modules.users.models import HANDLE_PATTERN_ANY_CASE
++from app.modules.videos.presenters import VideoCard
++
++router = APIRouter(prefix="/api/v1", tags=["moderation"])
++Db = Annotated[AsyncSession, Depends(get_db)]
++VideoId = Annotated[uuid.UUID, Path()]
++Handle = Annotated[str, Path(pattern=HANDLE_PATTERN_ANY_CASE)]
++
++
++class RejectedOut(BaseModel):
++    rejected_reports: int
++
++
++@router.post(
++    "/videos/{video_id}/reports",
++    status_code=status.HTTP_204_NO_CONTENT,
++    summary="Report a video",
++    description="One open report per user per video (409 `already_reported`). 404 if the "
++    "caller cannot see the video.",
++    responses=responses(401, 403, 404, 409, 422),
++)
++async def report_video(video_id: VideoId, data: ReportIn, user: CurrentUser, db: Db) -> Response:
++    await service.report_video(db, user, video_id, data)
++    return Response(status_code=status.HTTP_204_NO_CONTENT)
++
++
++@router.get(
++    "/moderation/queue",
++    summary="Videos with open reports (moderators and admins)",
++    response_model=list[QueueItem],
++    responses=responses(401, 403),
++)
++async def queue(user: CurrentUser, db: Db) -> list[QueueItem]:
++    return await service.queue(db, user)
++
++
++@router.get(
++    "/moderation/hidden",
++    summary="Videos hidden by moderation (moderators and admins)",
++    response_model=list[VideoCard],
++    responses=responses(401, 403),
++)
++async def hidden(user: CurrentUser, db: Db) -> list[VideoCard]:
++    return await service.hidden_videos(db, user)
++
++
++@router.post(
++    "/moderation/videos/{video_id}/hide",
++    status_code=status.HTTP_204_NO_CONTENT,
++    summary="Hide a video and resolve its open reports",
++    description="The video disappears from every list and its media stops being served at "
++    "once, also to its owner. Audited.",
++    responses=responses(401, 403, 404, 422),
++)
++async def hide(video_id: VideoId, data: ActionIn, user: CurrentUser, db: Db) -> Response:
++    await service.hide_video(db, user, video_id, data.reason)
++    return Response(status_code=status.HTTP_204_NO_CONTENT)
++
++
++@router.post(
++    "/moderation/videos/{video_id}/restore",
++    status_code=status.HTTP_204_NO_CONTENT,
++    summary="Restore a hidden video",
++    responses=responses(401, 403, 404, 422),
++)
++async def restore(video_id: VideoId, data: ActionIn, user: CurrentUser, db: Db) -> Response:
++    await service.restore_video(db, user, video_id, data.reason)
++    return Response(status_code=status.HTTP_204_NO_CONTENT)
++
++
++@router.post(
++    "/moderation/videos/{video_id}/reject-reports",
++    summary="Reject the open reports of a video",
++    response_model=RejectedOut,
++    responses=responses(401, 403, 404, 422),
++)
++async def reject(video_id: VideoId, data: ActionIn, user: CurrentUser, db: Db) -> RejectedOut:
++    return RejectedOut(
++        rejected_reports=await service.reject_reports(db, user, video_id, data.reason)
++    )
++
++
++@router.get(
++    "/moderation/users/{handle}",
++    summary="An account as moderators see it (role, ban state; never the email)",
++    response_model=UserOut,
++    responses=responses(401, 403, 404),
++)
++async def get_user(handle: Handle, user: CurrentUser, db: Db) -> UserOut:
++    return await service.get_user(db, user, handle)
++
++
++@router.post(
++    "/moderation/users/{handle}/ban",
++    summary="Ban an account and end all its sessions",
++    description="Moderators ban users; admins also ban moderators. Admins cannot be banned, "
++    "nobody can ban themselves (403).",
++    response_model=UserOut,
++    responses=responses(401, 403, 404, 422),
++)
++async def ban(handle: Handle, data: ActionIn, user: CurrentUser, db: Db) -> UserOut:
++    return await service.set_banned(db, user, handle, True, data.reason)
++
++
++@router.post(
++    "/moderation/users/{handle}/unban",
++    summary="Lift a ban",
++    response_model=UserOut,
++    responses=responses(401, 403, 404, 422),
++)
++async def unban(handle: Handle, data: ActionIn, user: CurrentUser, db: Db) -> UserOut:
++    return await service.set_banned(db, user, handle, False, data.reason)
++
++
++@router.put(
++    "/admin/users/{handle}/role",
++    summary="Make an account a moderator or a regular user (admins only)",
++    description="The admin role cannot be granted through the API; an admin cannot change "
++    "their own role. Ends the account's sessions. Audited.",
++    response_model=UserOut,
++    responses=responses(401, 403, 404, 422),
++)
++async def set_role(handle: Handle, data: RoleIn, user: CurrentUser, db: Db) -> UserOut:
++    return await service.set_role(db, user, handle, data)
++
++
++@router.get(
++    "/admin/audit",
++    summary="Moderation audit log, newest first (admins only)",
++    response_model=Page[AuditOut],
++    responses=responses(401, 403, 422),
++)
++async def audit_log(
++    user: CurrentUser, db: Db, cursor: Cursor = None, limit: Limit = 50
++) -> Page[AuditOut]:
++    return await service.audit_log(db, user, cursor, limit)
+diff --git a/backend/app/modules/moderation/service.py b/backend/app/modules/moderation/service.py
+new file mode 100644
+index 0000000..bc3793f
+--- /dev/null
++++ b/backend/app/modules/moderation/service.py
+@@ -0,0 +1,400 @@
++"""Reports, the moderation queue, hiding videos, bans, roles and the audit log (MOD-*, ADM-*).
++
++Every action writes its audit entry in the same transaction (MOD-07). Role-gated endpoints
++answer 403 to non-staff: the queue itself is not a secret object (ADR-0011).
++"""
++
++import uuid
++from datetime import datetime
++from typing import Annotated
++
++from fastapi import status
++from pydantic import BaseModel, ConfigDict, StringConstraints
++from sqlalchemy import and_, delete, func, or_, select, update
++from sqlalchemy.dialects.postgresql import insert
++from sqlalchemy.ext.asyncio import AsyncSession
++from sqlalchemy.orm import aliased
++
++from app.core import pagination, policies
++from app.core.errors import AppError, Conflict, Forbidden, NotFound
++from app.modules.auth.models import Session
++from app.modules.auth.schemas import ChannelBrief
++from app.modules.moderation import audit
++from app.modules.moderation.models import (
++    AuditEntry,
++    ModerationAction,
++    Report,
++    ReportReason,
++    ReportStatus,
++)
++from app.modules.users.models import Channel, User, UserRole
++from app.modules.videos import service as videos
++from app.modules.videos.models import ModerationState, Video
++from app.modules.videos.presenters import VideoCard, channel_brief, video_card
++
++Reason = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
++QUEUE_LIMIT = 100
++
++
++class ReportIn(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    reason: ReportReason
++    details: Reason = ""
++
++
++class ActionIn(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    reason: Reason = ""
++
++
++class RoleIn(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    role: UserRole
++    reason: Reason = ""
++
++
++class QueueItem(BaseModel):
++    video: VideoCard
++    moderation_state: ModerationState
++    open_reports: int
++    reasons: dict[ReportReason, int]
++    latest_details: list[str]
++    last_reported_at: datetime
++
++
++class UserOut(BaseModel):
++    """What staff see about an account. Never the email (AUTH-17)."""
++
++    channel: ChannelBrief
++    role: UserRole
++    is_banned: bool
++    can_ban: bool
++    can_change_role: bool
++
++
++class AuditOut(BaseModel):
++    id: uuid.UUID
++    action: ModerationAction
++    actor: ChannelBrief | None
++    target_type: str
++    target_id: uuid.UUID
++    target_channel: ChannelBrief | None  # for actions on a user
++    reason: str
++    details: dict[str, object]
++    created_at: datetime
++
++
++class SelfAction(AppError):
++    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
++    code = "self_action"
++    message = "You cannot do this to your own account"
++
++
++class AlreadyReported(Conflict):
++    code = "already_reported"
++    message = "You have already reported this video"
++
++
++def _require(allowed: bool) -> None:
++    if not allowed:
++        raise Forbidden()
++
++
++# --- reports (any signed-in user) ---
++
++
++async def report_video(db: AsyncSession, actor: User, video_id: uuid.UUID, data: ReportIn) -> None:
++    async with db.begin():
++        await videos.require_visible(db, actor, video_id)  # VIS-04: 404 for invisible videos
++        created = await db.scalar(
++            insert(Report)
++            .values(
++                video_id=video_id, reporter_id=actor.id, reason=data.reason, details=data.details
++            )
++            .on_conflict_do_nothing(
++                index_elements=[Report.video_id, Report.reporter_id],
++                index_where=Report.status == ReportStatus.open,
++            )
++            .returning(Report.id)
++        )
++        if created is None:
++            raise AlreadyReported()  # MOD-01
++
++
++# --- queue (staff) ---
++
++
++async def queue(db: AsyncSession, actor: User) -> list[QueueItem]:
++    """Videos with open reports, most reported first (MOD-02)."""
++    _require(policies.can_moderate(actor))
++    async with db.begin():
++        grouped = (
++            await db.execute(
++                select(
++                    Report.video_id,
++                    func.count(),
++                    func.max(Report.created_at),
++                )
++                .where(Report.status == ReportStatus.open)
++                .group_by(Report.video_id)
++                .order_by(func.count().desc(), func.max(Report.created_at).desc())
++                .limit(QUEUE_LIMIT)
++            )
++        ).all()
++        if not grouped:
++            return []
++        ids = [row[0] for row in grouped]
++        by_reason: dict[uuid.UUID, dict[ReportReason, int]] = {}
++        for vid, reason, n in await db.execute(
++            select(Report.video_id, Report.reason, func.count())
++            .where(Report.status == ReportStatus.open, Report.video_id.in_(ids))
++            .group_by(Report.video_id, Report.reason)
++        ):
++            by_reason.setdefault(vid, {})[reason] = n
++        details: dict[uuid.UUID, list[str]] = {}
++        for vid, text_ in await db.execute(
++            select(Report.video_id, Report.details)
++            .where(
++                Report.status == ReportStatus.open, Report.video_id.in_(ids), Report.details != ""
++            )
++            .order_by(Report.created_at.desc())
++        ):
++            if len(details.setdefault(vid, [])) < 3:
++                details[vid].append(text_)
++        found = {v.id: v for v in (await db.scalars(select(Video).where(Video.id.in_(ids)))).all()}
++        return [
++            QueueItem(
++                video=video_card(found[vid], can_play=True),
++                moderation_state=found[vid].moderation_state,
++                open_reports=count,
++                reasons=by_reason.get(vid, {}),
++                latest_details=details.get(vid, []),
++                last_reported_at=last,
++            )
++            for vid, count, last in grouped
++            if vid in found
++        ]
++
++
++async def hidden_videos(db: AsyncSession, actor: User) -> list[VideoCard]:
++    _require(policies.can_moderate(actor))
++    async with db.begin():
++        rows = (
++            await db.scalars(
++                select(Video)
++                .where(Video.moderation_state == ModerationState.hidden)
++                .order_by(Video.updated_at.desc())
++                .limit(QUEUE_LIMIT)
++            )
++        ).all()
++        return [video_card(v, can_play=True) for v in rows]
++
++
++async def _close_reports(
++    db: AsyncSession, actor: User, video_id: uuid.UUID, status: ReportStatus
++) -> int:
++    closed = await db.scalars(
++        update(Report)
++        .where(Report.video_id == video_id, Report.status == ReportStatus.open)
++        .values(status=status, resolved_by=actor.id, resolved_at=func.now())
++        .returning(Report.id)
++        .execution_options(synchronize_session=False)
++    )
++    return len(closed.all())
++
++
++async def _set_moderation(
++    db: AsyncSession, actor: User, video_id: uuid.UUID, state: ModerationState, reason: str
++) -> None:
++    _require(policies.can_moderate(actor))
++    async with db.begin():
++        video = await db.get(Video, video_id)
++        if video is None:
++            raise NotFound()
++        await db.execute(
++            update(Video)
++            .where(Video.id == video_id)
++            .values(moderation_state=state)
++            .execution_options(synchronize_session=False)
++        )
++        if state == ModerationState.hidden:
++            resolved = await _close_reports(db, actor, video_id, ReportStatus.resolved)  # MOD-03
++            audit.record(
++                db,
++                actor,
++                ModerationAction.hide_video,
++                "video",
++                video_id,
++                reason=reason,
++                details={"resolved_reports": resolved},
++            )
++        else:
++            audit.record(
++                db, actor, ModerationAction.restore_video, "video", video_id, reason=reason
++            )
++
++
++async def hide_video(db: AsyncSession, actor: User, video_id: uuid.UUID, reason: str) -> None:
++    await _set_moderation(db, actor, video_id, ModerationState.hidden, reason)
++
++
++async def restore_video(db: AsyncSession, actor: User, video_id: uuid.UUID, reason: str) -> None:
++    await _set_moderation(db, actor, video_id, ModerationState.ok, reason)  # MOD-04
++
++
++async def reject_reports(db: AsyncSession, actor: User, video_id: uuid.UUID, reason: str) -> int:
++    """The reports are unfounded: close them without touching the video (MOD-05)."""
++    _require(policies.can_moderate(actor))
++    async with db.begin():
++        if await db.get(Video, video_id) is None:
++            raise NotFound()
++        rejected = await _close_reports(db, actor, video_id, ReportStatus.rejected)
++        audit.record(
++            db,
++            actor,
++            ModerationAction.reject_report,
++            "video",
++            video_id,
++            reason=reason,
++            details={"rejected_reports": rejected},
++        )
++        return rejected
++
++
++# --- users: bans and roles ---
++
++
++async def _user_by_handle(db: AsyncSession, handle: str) -> User:
++    user = await db.scalar(
++        select(User)
++        .join(Channel, Channel.id == User.id)
++        .where(Channel.handle == handle.lower())
++        .execution_options(populate_existing=True)
++    )
++    if user is None:
++        raise NotFound()
++    return user
++
++
++def _user_out(actor: User, user: User) -> UserOut:
++    return UserOut(
++        channel=channel_brief(user.channel),
++        role=user.role,
++        is_banned=user.is_banned,
++        can_ban=policies.can_ban(actor, user),
++        can_change_role=policies.can_change_role(actor, user, UserRole.moderator),
++    )
++
++
++async def get_user(db: AsyncSession, actor: User, handle: str) -> UserOut:
++    _require(policies.can_moderate(actor))
++    async with db.begin():
++        return _user_out(actor, await _user_by_handle(db, handle))
++
++
++async def set_banned(
++    db: AsyncSession, actor: User, handle: str, banned: bool, reason: str
++) -> UserOut:
++    _require(policies.can_moderate(actor))
++    async with db.begin():
++        user = await _user_by_handle(db, handle)
++        if user.id == actor.id:
++            raise SelfAction()  # ADM-05
++        _require(policies.can_ban(actor, user))  # MOD-06, ADM-05
++        await db.execute(
++            update(User)
++            .where(User.id == user.id)
++            .values(is_banned=banned)
++            .execution_options(synchronize_session=False)
++        )
++        if banned:  # every session dies at once (ADM-04)
++            await db.execute(delete(Session).where(Session.user_id == user.id))
++        audit.record(
++            db,
++            actor,
++            ModerationAction.ban_user if banned else ModerationAction.unban_user,
++            "user",
++            user.id,
++            reason=reason,
++        )
++        user.is_banned = banned
++        return _user_out(actor, user)
++
++
++async def set_role(db: AsyncSession, actor: User, handle: str, data: RoleIn) -> UserOut:
++    _require(policies.is_admin(actor))  # moderators: 403 (ADM-05)
++    async with db.begin():
++        user = await _user_by_handle(db, handle)
++        if user.id == actor.id:
++            raise SelfAction()  # ADM-05
++        _require(policies.can_change_role(actor, user, data.role))  # ADM-02, ADM-05
++        previous = user.role
++        if previous != data.role:
++            await db.execute(
++                update(User)
++                .where(User.id == user.id)
++                .values(role=data.role)
++                .execution_options(synchronize_session=False)
++            )
++            # New privileges (or fewer) apply from a fresh login (ADM-03).
++            await db.execute(delete(Session).where(Session.user_id == user.id))
++            audit.record(
++                db,
++                actor,
++                ModerationAction.change_role,
++                "user",
++                user.id,
++                reason=data.reason,
++                details={"from": previous.value, "to": data.role.value},
++            )
++        user.role = data.role
++        return _user_out(actor, user)
++
++
++# --- audit log (admin) ---
++
++
++async def audit_log(
++    db: AsyncSession, actor: User, cursor: str | None, limit: int
++) -> pagination.Page[AuditOut]:
++    _require(policies.can_view_audit_log(actor))  # MOD-07: moderators get 403
++    after = pagination.decode(cursor)
++    async with db.begin():
++        target = aliased(Channel)
++        q = (
++            select(AuditEntry, Channel, target)
++            .outerjoin(Channel, Channel.id == AuditEntry.actor_id)
++            .outerjoin(
++                target, and_(AuditEntry.target_type == "user", target.id == AuditEntry.target_id)
++            )
++            .order_by(AuditEntry.created_at.desc(), AuditEntry.id.desc())
++        )
++        if after:
++            q = q.where(
++                or_(
++                    AuditEntry.created_at < after[0],
++                    and_(AuditEntry.created_at == after[0], AuditEntry.id < after[1]),
++                )
++            )
++        rows = (await db.execute(q.limit(limit + 1))).all()
++        items = [
++            AuditOut(
++                id=e.id,
++                action=e.action,
++                actor=channel_brief(ch) if ch else None,
++                target_type=e.target_type,
++                target_id=e.target_id,
++                target_channel=channel_brief(tc) if tc else None,
++                reason=e.reason,
++                details=e.details,
++                created_at=e.created_at,
++            )
++            for e, ch, tc in rows[:limit]
++        ]
++        last = rows[limit - 1][0] if len(rows) > limit else None
++        return pagination.Page(
++            items=items, next_cursor=pagination.encode(last.created_at, last.id) if last else None
++        )
+diff --git a/backend/app/modules/videos/service.py b/backend/app/modules/videos/service.py
+index 01f5146..445d4ad 100644
+--- a/backend/app/modules/videos/service.py
++++ b/backend/app/modules/videos/service.py
+@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
+ from app.core import policies, storage
+ from app.core.config import get_settings
+ from app.core.errors import AppError, Conflict, NotFound
++from app.modules.moderation import audit
++from app.modules.moderation.models import ModerationAction, Report, ReportStatus
+ from app.modules.reactions.models import VideoReaction
+ from app.modules.subscriptions.models import Subscription
+ from app.modules.users.models import Channel, User
+@@ -102,7 +104,12 @@ async def _is_allowed(db: AsyncSession, actor: User | None, video: Video) -> boo
+ 
+ 
+ async def _has_open_report(db: AsyncSession, video: Video) -> bool:
+-    return False  # reports arrive in stage 6 (moderation)
++    found = await db.scalar(
++        select(Report.id)
++        .where(Report.video_id == video.id, Report.status == ReportStatus.open)
++        .limit(1)
++    )
++    return found is not None
+ 
+ 
+ def _to_out(
+@@ -265,6 +272,9 @@ async def get_video(db: AsyncSession, actor: User | None, video_id: uuid.UUID) -
+         can_view, can_play = await access(db, actor, video)
+         if not can_view:
+             raise NotFound()
++        if actor is not None and policies.staff_view_is_audited(actor, video):
++            # Staff opened someone's private or hidden video: leave a trace (MOD-08).
++            audit.record(db, actor, ModerationAction.view_video, "video", video.id)
+         reaction, subscribed = None, False
+         if actor is not None:
+             reaction = await db.scalar(
+diff --git a/backend/migrations/versions/20261202_0005_moderation.py b/backend/migrations/versions/20261202_0005_moderation.py
+new file mode 100644
+index 0000000..9c860b5
+--- /dev/null
++++ b/backend/migrations/versions/20261202_0005_moderation.py
+@@ -0,0 +1,144 @@
++"""Reports and the moderation audit log.
++
++Revision ID: 0005
++Revises: 0004
++Create Date: 2026-12-02 23:40:04.975123
++"""
++
++from collections.abc import Sequence
++
++import sqlalchemy as sa
++from alembic import op
++from sqlalchemy.dialects import postgresql
++
++revision: str = "0005"
++down_revision: str | None = "0004"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    op.create_table(
++        "moderation_actions",
++        sa.Column("id", sa.Uuid(), nullable=False),
++        sa.Column("actor_id", sa.Uuid(), nullable=True),
++        sa.Column(
++            "action",
++            sa.Enum(
++                "hide_video",
++                "restore_video",
++                "ban_user",
++                "unban_user",
++                "change_role",
++                "resolve_report",
++                "reject_report",
++                "delete_comment",
++                "view_video",
++                name="moderation_action",
++            ),
++            nullable=False,
++        ),
++        sa.Column("target_type", sa.Text(), nullable=False),
++        sa.Column("target_id", sa.Uuid(), nullable=False),
++        sa.Column("reason", sa.Text(), server_default="", nullable=False),
++        sa.Column(
++            "details",
++            postgresql.JSONB(astext_type=sa.Text()),
++            server_default=sa.text("'{}'::jsonb"),
++            nullable=False,
++        ),
++        sa.Column(
++            "created_at",
++            sa.DateTime(timezone=True),
++            server_default=sa.text("now()"),
++            nullable=False,
++        ),
++        sa.CheckConstraint(
++            "length(reason) <= 1000", name=op.f("ck_moderation_actions_reason_length")
++        ),
++        sa.ForeignKeyConstraint(
++            ["actor_id"],
++            ["users.id"],
++            name=op.f("fk_moderation_actions_actor_id_users"),
++            ondelete="SET NULL",
++        ),
++        sa.PrimaryKeyConstraint("id", name=op.f("pk_moderation_actions")),
++    )
++    op.create_index(
++        "ix_moderation_actions_created",
++        "moderation_actions",
++        [sa.literal_column("created_at DESC"), sa.literal_column("id DESC")],
++        unique=False,
++    )
++    op.create_table(
++        "reports",
++        sa.Column("id", sa.Uuid(), nullable=False),
++        sa.Column("video_id", sa.Uuid(), nullable=False),
++        sa.Column("reporter_id", sa.Uuid(), nullable=False),
++        sa.Column(
++            "reason",
++            sa.Enum(
++                "spam", "violence", "sexual", "hate", "copyright", "other", name="report_reason"
++            ),
++            nullable=False,
++        ),
++        sa.Column("details", sa.Text(), server_default="", nullable=False),
++        sa.Column(
++            "status",
++            sa.Enum("open", "resolved", "rejected", name="report_status"),
++            server_default="open",
++            nullable=False,
++        ),
++        sa.Column("resolved_by", sa.Uuid(), nullable=True),
++        sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column(
++            "created_at",
++            sa.DateTime(timezone=True),
++            server_default=sa.text("now()"),
++            nullable=False,
++        ),
++        sa.CheckConstraint("length(details) <= 1000", name=op.f("ck_reports_details_length")),
++        sa.ForeignKeyConstraint(
++            ["reporter_id"],
++            ["users.id"],
++            name=op.f("fk_reports_reporter_id_users"),
++            ondelete="CASCADE",
++        ),
++        sa.ForeignKeyConstraint(
++            ["resolved_by"],
++            ["users.id"],
++            name=op.f("fk_reports_resolved_by_users"),
++            ondelete="SET NULL",
++        ),
++        sa.ForeignKeyConstraint(
++            ["video_id"], ["videos.id"], name=op.f("fk_reports_video_id_videos"), ondelete="CASCADE"
++        ),
++        sa.PrimaryKeyConstraint("id", name=op.f("pk_reports")),
++    )
++    op.create_index("ix_reports_queue", "reports", ["status", "created_at"], unique=False)
++    op.create_index(op.f("ix_reports_video_id"), "reports", ["video_id"], unique=False)
++    op.create_index(
++        "uq_reports_open_per_user",
++        "reports",
++        ["video_id", "reporter_id"],
++        unique=True,
++        postgresql_where=sa.text("status = 'open'"),
++    )
++    # The audit log is append-only for the application (threat R1): the API role may only
++    # add and read entries. ON DELETE SET NULL still works: referential actions run as owner.
++    op.execute("REVOKE UPDATE, DELETE, TRUNCATE ON moderation_actions FROM pct_api")
++
++
++def downgrade() -> None:
++    op.drop_index(
++        "uq_reports_open_per_user",
++        table_name="reports",
++        postgresql_where=sa.text("status = 'open'"),
++    )
++    op.drop_index(op.f("ix_reports_video_id"), table_name="reports")
++    op.drop_index("ix_reports_queue", table_name="reports")
++    op.drop_table("reports")
++    op.drop_index("ix_moderation_actions_created", table_name="moderation_actions")
++    op.drop_table("moderation_actions")
++    for enum_name in ("report_reason", "report_status", "moderation_action"):
++        op.execute(f"DROP TYPE IF EXISTS {enum_name}")
+diff --git a/backend/scripts/__init__.py b/backend/scripts/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/backend/scripts/create_admin.py b/backend/scripts/create_admin.py
+new file mode 100644
+index 0000000..22a1ed3
+--- /dev/null
++++ b/backend/scripts/create_admin.py
+@@ -0,0 +1,50 @@
++"""Create the first admin from ADMIN_EMAIL / ADMIN_PASSWORD (ADM-01). Idempotent.
++
++Runs as the one-shot compose service `bootstrap-admin` on every deploy:
++- no such account → create it with role admin and a channel @admin (or @admin_<hex>);
++- the account exists → leave it alone (the password is never reset by a re-deploy).
++The admin role exists only here: the API can never grant it (ADM-02).
++"""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++import os
++import secrets
++import sys
++
++from sqlalchemy import select
++
++from app.core.db import get_engine, get_sessionmaker
++from app.core.security import hash_password
++from app.modules.users.models import Channel, User, UserRole
++
++log = logging.getLogger("bootstrap-admin")
++
++
++async def main() -> int:
++    email = os.environ.get("ADMIN_EMAIL", "").strip()
++    password = os.environ.get("ADMIN_PASSWORD", "")
++    if not email or len(password) < 12:
++        log.error("ADMIN_EMAIL and ADMIN_PASSWORD (>= 12 chars) must be set")
++        return 1
++    password_hash = await hash_password(password)
++    async with get_sessionmaker()() as db, db.begin():
++        if await db.scalar(select(User.id).where(User.email == email)):
++            log.info("admin %s already exists; nothing to do", email)
++            return 0
++        handle = "admin"
++        if await db.scalar(select(Channel.id).where(Channel.handle == handle)):
++            handle = f"admin_{secrets.token_hex(3)}"
++        user = User(email=email, password_hash=password_hash, role=UserRole.admin)
++        user.channel = Channel(handle=handle, title="Администратор")
++        db.add(user)
++    log.info("admin %s created with channel @%s", email, handle)
++    await get_engine().dispose()
++    return 0
++
++
++if __name__ == "__main__":
++    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
++    sys.exit(asyncio.run(main()))
+diff --git a/deploy.sh b/deploy.sh
+index c194218..79821d3 100755
+--- a/deploy.sh
++++ b/deploy.sh
+@@ -139,11 +139,21 @@ validate_host() {
+ 
+ rand_hex() { openssl rand -hex "$1"; }
+ 
++ADMIN_CREATED=0
++
++# Keys added in later versions that are safe to add to an existing .env (not tied to volumes).
++append_missing_env_keys() {
++    [ -n "$(env_value ADMIN_EMAIL)" ] || { echo "ADMIN_EMAIL=admin@pogchamptube.local" >>.env; ADMIN_CREATED=1; }
++    [ -n "$(env_value ADMIN_PASSWORD)" ] || { echo "ADMIN_PASSWORD=$(rand_hex 12)" >>.env; ADMIN_CREATED=1; }
++    chmod 600 .env
++}
++
+ REQUIRED_ENV_KEYS="PUBLIC_HOST PUBLIC_ORIGIN POSTGRES_DB POSTGRES_PASSWORD PG_OWNER_PASSWORD PG_API_PASSWORD PG_WORKER_PASSWORD GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN GARAGE_METRICS_TOKEN S3_API_KEY_ID S3_API_SECRET S3_WORKER_KEY_ID S3_WORKER_SECRET VIEW_KEY_SECRET"
+ 
+ generate_env() {
+     if [ -f .env ]; then
+         log "Keeping the existing .env (secrets are never regenerated: they must match the data volumes)"
++        append_missing_env_keys
+         local key
+         for key in $REQUIRED_ENV_KEYS; do
+             [ -n "$(env_value "$key")" ] ||
+@@ -184,9 +194,14 @@ S3_WORKER_KEY_ID=GK$(rand_hex 12)
+ S3_WORKER_SECRET=$(rand_hex 32)
+ 
+ VIEW_KEY_SECRET=$(rand_hex 32)
++
++# First admin (ADM-01): created once by the bootstrap-admin service, never reset.
++ADMIN_EMAIL=admin@pogchamptube.local
++ADMIN_PASSWORD=$(rand_hex 12)
+ EOF
+     )
+     chmod 600 .env
++    ADMIN_CREATED=1
+ }
+ 
+ generate_cert() {
+@@ -252,6 +267,11 @@ main() {
+     printf '\n\033[1;32mPogChampTube is up:\033[0m https://%s\n' "$HOST"
+     printf '  API docs: https://%s/docs/\n' "$HOST"
+     printf '  The certificate is self-signed: accept the browser warning once (ADR-0005).\n'
++    if [ "$ADMIN_CREATED" -eq 1 ]; then
++        # Printed only when generated; the credentials also stay in .env (chmod 600).
++        printf '\n\033[1;33mAdmin account (shown once; also stored in .env):\033[0m\n'
++        printf '  email:    %s\n  password: %s\n' "$(env_value ADMIN_EMAIL)" "$(env_value ADMIN_PASSWORD)"
++    fi
+ }
+ 
+ main
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 1ea7351..02270bc 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -75,6 +75,8 @@ services:
+         condition: service_completed_successfully
+       storage-init:
+         condition: service_completed_successfully
++      bootstrap-admin:
++        condition: service_completed_successfully
+     healthcheck:
+       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status != 200)"]
+       interval: 10s
+@@ -180,6 +182,24 @@ services:
+       postgres:
+         condition: service_healthy
+ 
++  bootstrap-admin:
++    <<: *oneshot
++    image: pogchamptube/backend-api:local
++    build:
++      <<: *backend-build
++      target: api
++    command: ["python", "-m", "scripts.create_admin"]
++    environment:
++      DATABASE_URL: postgresql+asyncpg://pct_api:${PG_API_PASSWORD}@postgres:5432/${POSTGRES_DB}
++      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
++      S3_ACCESS_KEY_ID: ${S3_API_KEY_ID}
++      S3_SECRET_ACCESS_KEY: ${S3_API_SECRET}
++      ADMIN_EMAIL: ${ADMIN_EMAIL}
++      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
++    depends_on:
++      migrate:
++        condition: service_completed_successfully
++
+   storage-init:
+     <<: *oneshot
+     # Same image as api: compose builds it once and reuses it.

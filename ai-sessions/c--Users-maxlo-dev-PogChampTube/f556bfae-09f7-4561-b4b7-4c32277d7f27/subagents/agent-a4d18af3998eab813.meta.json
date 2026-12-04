@@ -1,0 +1,1 @@
+{"agentType":"security-reviewer","isBuiltIn":false,"launchedWithDefaults":true,"description":"Security review of design docs","toolUseId":"toolu_01AfrFSRTDSDbcfGjxjS18bc","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"claude-opus-5-5","modelNotNamed":true,"pickedEffortModel":"claude-opus-5-5","finished":true}

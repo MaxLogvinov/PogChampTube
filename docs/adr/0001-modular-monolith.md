@@ -10,7 +10,7 @@
 - Один бэкенд-пакет `app`, разделённый на доменные модули (`modules/<x>/router.py → service.py → models.py, schemas.py`).
 - Сквозное в `core/`: конфиг, БД, безопасность, **политики доступа** ([ADR-0011](0011-centralized-policies-404.md)).
 - Worker — отдельный процесс (`python -m app.worker`) из того же образа и кода: использует те же модели и сервисы.
-- Python 3.12, SQLAlchemy 2.0 async + asyncpg, Alembic, Pydantic v2, pydantic-settings, `uv` с lock-файлом.
+- Python 3.12, SQLAlchemy 2.x async (в lock — 2.1) + asyncpg, Alembic, Pydantic v2, pydantic-settings, `uv` с lock-файлом.
 
 ## Последствия
 - (+) Один деплой-артефакт, общие модели, нет сетевых контрактов между сервисами.

@@ -1,0 +1,365 @@
+diff --git a/README.md b/README.md
+index 4af3e0b..6640c24 100644
+--- a/README.md
++++ b/README.md
+@@ -1,29 +1,110 @@
+ # PogChampTube
+ 
+-Видеохостинг в стиле YouTube — тестовое задание. Код написан ИИ (Claude Code) под архитектурным контролем и ревью инженера.
+-
+-> 🚧 В разработке. План — [docs/plan.md](docs/plan.md), архитектура — [docs/architecture.md](docs/architecture.md).
++Видеохостинг в стиле YouTube — тестовое задание. Код написан ИИ (Claude Code) под архитектурным контролем и ревью инженера: как была устроена работа, описано в [docs/ai-workflow.md](docs/ai-workflow.md).
+ 
+ Стек: FastAPI · PostgreSQL · Garage (S3) · ffmpeg/HLS · React + Vite · nginx · Docker Compose.
+ 
++## Что умеет
++
++- **Аккаунты и каналы**: регистрация, вход, у каждого аккаунта свой канал `/@handle` с аватаром, баннером, вкладками «Видео» и «Плейлисты».
++- **Загрузка**: файл до 2 ГБ уходит из браузера прямо в хранилище с прогрессом; статусы «загрузка → в очереди → обработка → готово» обновляются без перезагрузки.
++- **Обработка**: worker проверяет файл (ffprobe), перекодирует в HLS 360p и 720p, делает обложку. Битый или подозрительный файл получает понятную ошибку, а не зависает.
++- **Просмотр**: плеер hls.js с выбором качества, рекомендации рядом, счётчик просмотров (один на зрителя в сутки).
++- **Доступ**: открытый, по ссылке, ограниченный — со списком каналов, которым видео открыто. Чужое приватное видео и все его файлы отдают 404.
++- **Социальное**: лайки и дизлайки, комментарии с ответами, подписки, плейлисты, поиск по названию, лента.
++- **Модерация**: жалобы, очередь для модераторов, скрытие видео, баны; роли назначает только admin; все действия — в журнале.
++- **UI**: шапка, сайдбар и карточки как у YouTube, адаптив от 360 px до 2560 px, светлая и тёмная тема.
++
+ ## Быстрый старт
+ 
+ Чистая Ubuntu 24.04 / 22.04, минимум 2 vCPU и 4 ГБ RAM, открытые порты 80 и 443:
+ 
+ ```bash
+ git clone <repo> pogchamptube && cd pogchamptube
+-./deploy.sh                 # или: ./deploy.sh --host <публичный IP или имя>
++./deploy.sh                       # или: ./deploy.sh --host <публичный IP или имя>
+ ```
+ 
+-Скрипт сам ставит Docker (официальный apt-репозиторий), генерирует секреты в `.env` (права 600) и self-signed сертификат. Потом собирает и запускает стек и печатает адрес. Повторный запуск безопасен: секреты, сертификат и данные сохраняются.
++Скрипт:
++1. ставит Docker из официального apt-репозитория, если его нет;
++2. генерирует секреты в `.env` (права 600) и self-signed сертификат;
++3. собирает и запускает стек, применяет миграции, создаёт первого admin;
++4. загружает демо-данные (несколько минут: ролики проходят настоящую обработку);
++5. печатает адрес, логин admin и демо-учётки — **пароли показываются один раз**, потом они только в `.env`.
++
++Повторный запуск безопасен: секреты, сертификат и данные сохраняются. Без демо-данных: `./deploy.sh --no-seed`.
+ 
+ Сертификат self-signed: браузер один раз покажет предупреждение ([ADR-0005](docs/adr/0005-self-signed-tls.md)).
+ 
+-Локально (Windows/macOS с Docker Desktop): `./deploy.sh --skip-os-check --host 127.0.0.1`.
++Локально на Windows/macOS с Docker Desktop: `./deploy.sh --skip-os-check --host 127.0.0.1`.
++
++### Учётные записи
++
++| Кто | Логин | Пароль (в `.env`) |
++|---|---|---|
++| Администратор | `admin@pogchamptube.local` | `ADMIN_PASSWORD` |
++| Демо-пользователи: anna, boris, vera, gleb, dina | `<имя>@demo.pogchamptube.local` | `DEMO_PASSWORD` |
++| Демо-модератор | `moderator@demo.pogchamptube.local` | `DEMO_MODERATOR_PASSWORD` |
++
++В демо-данных 21 ролик с лайками, комментариями, подписками и плейлистами; приватное видео boris открыто только vera; в очереди модерации две жалобы, одно спам-видео уже скрыто.
+ 
+-## Проверка
++## Проверки
+ 
+ ```bash
+ docker compose --profile test run --rm --build tests   # тесты бэкенда на реальных Postgres и Garage
+ infra/scripts/smoke.sh https://<host>                  # smoke инфраструктуры через nginx
++infra/scripts/e2e.sh                                   # Playwright: регистрация → загрузка → просмотр → лайк и комментарий; приватное видео
++# фронтенд (зависимости ставятся в Linux-контейнере)
++docker run --rm -v "$PWD/frontend:/app" -w /app node:24.22.2-alpine sh -c "npm ci && npm run lint && npm run typecheck && npm test"
+ ```
++
++e2e создаёт на стенде свои аккаунты — запускайте его на тестовом стенде; против не-локального адреса скрипт откажется без `E2E_ALLOW_REMOTE=1`. На Docker Desktop для e2e нужна host-сеть (Settings → Resources → Network). CI — [.github/workflows/ci.yml](.github/workflows/ci.yml): тот же `deploy.sh`, затем линтеры, тесты, seed, e2e и аудит зависимостей.
++
++## Архитектура кратко
++
++```
++браузер ──HTTPS──► nginx ─┬─► /            статика React
++                          ├─► /api/v1      FastAPI (api) ──► PostgreSQL (данные + очередь jobs)
++                          ├─► /upload/raw  Garage S3 (presigned POST: файл идёт мимо API)
++                          └─► /media       Garage S3 — только после auth_request в API
++                                                     ▲
++                       worker (ffmpeg → HLS 360p/720p, обложки, картинки) ──┘
++```
++
++- Модульный монолит: один код бэкенда, два процесса — api и worker ([ADR-0001](docs/adr/0001-modular-monolith.md)).
++- Очередь задач — таблица в PostgreSQL с `SELECT … FOR UPDATE SKIP LOCKED` ([ADR-0003](docs/adr/0003-postgres-job-queue.md)).
++- Права — только в `backend/app/core/policies.py`, а невидимый объект всегда 404 ([ADR-0011](docs/adr/0011-centralized-policies-404.md)).
++
++Подробно: [docs/architecture.md](docs/architecture.md), схема БД — [docs/database.md](docs/database.md), API — [docs/api.md](docs/api.md) и Swagger на `https://<host>/docs/`.
++
++## Безопасность
++
++Модель угроз — [docs/security/threat-model.md](docs/security/threat-model.md). Главное:
++
++- пароли — Argon2id; сессии — httpOnly + Secure + SameSite cookie, в БД только хэш токена; CSRF — проверка Origin и заголовка;
++- байты видео не проходят через API; ключи объектов генерирует сервер; бакеты приватные, медиа отдаются по 60-секундным подписям после проверки прав;
++- ffmpeg запускается без shell, с белыми списками протоколов, форматов и кодеков, таймаутом и пустым окружением;
++- разные роли БД и ключи хранилища у api и worker; журнал модерации для API — только на добавление;
++- строгая CSP без inline-скриптов; контейнеры без root, read-only, без capabilities.
++
++## Эксплуатация
++
++Логи, бэкап и восстановление, обновление, частые проблемы — [docs/operations.md](docs/operations.md).
++
++## Структура репозитория
++
++```
++backend/app/core/        конфиг, БД, безопасность, политики доступа
++backend/app/modules/     auth, videos, comments, channels, playlists, moderation, …
++backend/app/worker/      очередь задач и обработка видео (обёртка ffmpeg)
++backend/migrations/      Alembic
++backend/scripts/         storage_init, create_admin, seed
++backend/tests/           pytest на реальных Postgres и Garage
++frontend/src/            React: pages, components, api, hooks
++e2e/                     Playwright
++infra/                   nginx, Garage, Postgres init, скрипты
++docs/                    план, ADR, архитектура, БД, API, безопасность, эксплуатация, backlog
++```
++
++## Что сознательно не сделано
++
++Проект тестовый, поэтому всё желательное, но не обязательное записано в [docs/backlog.md](docs/backlog.md) с источником: подтверждение email, Let's Encrypt, бэкап по расписанию, уведомления, история просмотров и др.
+diff --git a/docs/api.md b/docs/api.md
+new file mode 100644
+index 0000000..3135b9f
+--- /dev/null
++++ b/docs/api.md
+@@ -0,0 +1,116 @@
++# API
++
++Полное описание с схемами запросов и ответов — Swagger на стенде: `https://<host>/docs/`, схема OpenAPI — `https://<host>/openapi.json`. Здесь — соглашения и карта эндпоинтов.
++
++## Соглашения
++
++- **Префикс** `/api/v1`. JSON в UTF-8, время — UTC в ISO 8601, идентификаторы — UUID.
++- **Аутентификация** — сессионная cookie (httpOnly, Secure, SameSite=Lax), выдаётся при регистрации и входе. Токенов в заголовках нет ([ADR-0006](adr/0006-server-side-sessions.md)).
++- **CSRF**: каждый изменяющий запрос (`POST`, `PUT`, `PATCH`, `DELETE`) должен прийти с `Origin`, равным адресу стенда, и заголовком `X-Requested-With: XMLHttpRequest`. Иначе — 403 `csrf_failed`. GET-запросы ничего не меняют.
++- **Ошибки** в одном формате:
++  ```json
++  {"error": {"code": "video_not_found", "message": "Not found", "details": [...]}}
++  ```
++  `details` — только у 422 (что не прошло валидацию). Стектрейсы, SQL и вывод ffmpeg наружу не уходят.
++- **Коды ответа**:
++  - `401` — нужен вход;
++  - `403` — объект вам виден, но действие запрещено (например, модератор меняет роль) или не прошла CSRF-проверка;
++  - `404` — объекта нет **или он вам не виден** (чужое приватное, скрытое модерацией, необработанное видео). Факт существования не раскрывается ([ADR-0011](adr/0011-centralized-policies-404.md));
++  - `409` — конфликт состояния (повторная жалоба, занятый handle, видео не в том статусе);
++  - `422` — невалидный запрос, в том числе неизвестные поля (защита от mass assignment);
++  - `429` — превышен лимит частоты (nginx).
++- **Пагинация** курсорная: `?cursor=<next_cursor из прошлого ответа>&limit=<1…50>`, ответ `{"items": [...], "next_cursor": "..." | null}`.
++- **Медиа** через API не проходят. Загрузка — presigned POST прямо в хранилище (`/upload/raw/`), раздача — `/media/...` через nginx после проверки прав ([ADR-0007](adr/0007-direct-upload-presigned-post.md), [ADR-0008](adr/0008-media-delivery-auth-request.md)).
++
++## Загрузка видео: последовательность
++
++1. `POST /api/v1/videos` с `{title, description?, visibility?}` → видео в статусе `uploading` и билет загрузки `{url, fields, max_bytes, expires_in_s}`.
++2. Браузер шлёт `multipart/form-data` на `url`: сначала все `fields`, затем `Content-Type` (`video/...`) и сам файл. Ключ объекта выдал сервер, подменить его нельзя.
++3. `POST /api/v1/videos/{id}/complete` → статус `queued`, задача в очереди.
++4. Worker: `processing` → `ready` (или `failed` с причиной). Клиент опрашивает `GET /api/v1/videos/{id}`; когда видео готово, в ответе есть `hls_url` и `thumbnail_url`.
++5. Плеер начал воспроизведение → `POST /api/v1/videos/{id}/view` (просмотр считается один раз в сутки на зрителя).
++
++## Эндпоинты
++
++**Аутентификация** — `auth`
++
++| Метод | Путь | Что делает |
++|---|---|---|
++| POST | `/auth/register` | Регистрация: аккаунт + канал, сразу вход |
++| POST | `/auth/login` | Вход по email и паролю |
++| POST | `/auth/logout` | Выход (удаляет текущую сессию) |
++| GET | `/auth/me` | Текущий пользователь (401 для анонима) |
++
++**Видео** — `videos`
++
++| Метод | Путь | Что делает |
++|---|---|---|
++| POST | `/videos` | Создать видео и получить билет загрузки |
++| POST | `/videos/{id}/complete` | Завершить загрузку, поставить в очередь обработки |
++| GET | `/videos/{id}` | Метаданные (404, если видео вам не видно) |
++| PATCH | `/videos/{id}` | Изменить название, описание, доступ (владелец) |
++| DELETE | `/videos/{id}` | Удалить видео и его медиа (владелец) |
++| POST | `/videos/{id}/view` | Засчитать просмотр |
++| GET | `/videos/{id}/access` | Кому открыто приватное видео (владелец) |
++| PUT / DELETE | `/videos/{id}/access/{handle}` | Открыть / закрыть доступ каналу (владелец) |
++
++**Лента, поиск, студия** — `feed`
++
++| Метод | Путь | Что делает |
++|---|---|---|
++| GET | `/feed` | Главная: новые публичные видео |
++| GET | `/search?q=` | Поиск по названию |
++| GET | `/videos/{id}/recommendations` | Видео рядом с плеером |
++| GET | `/me/videos` | «Мои видео»: все свои видео во всех статусах |
++
++**Реакции, комментарии** — `reactions`, `comments`
++
++| Метод | Путь | Что делает |
++|---|---|---|
++| PUT / DELETE | `/videos/{id}/reaction` | Лайк или дизлайк / снять оценку |
++| GET / POST | `/videos/{id}/comments` | Комментарии верхнего уровня / написать комментарий или ответ |
++| GET | `/comments/{id}/replies` | Ответы на комментарий |
++| DELETE | `/comments/{id}` | Удалить (автор, владелец видео или модератор) |
++
++**Каналы и подписки** — `channels`
++
++| Метод | Путь | Что делает |
++|---|---|---|
++| GET | `/channels/{handle}` | Шапка канала |
++| GET | `/channels/{handle}/videos`, `/playlists` | Вкладки канала |
++| PUT / DELETE | `/channels/{handle}/subscription` | Подписаться / отписаться |
++| GET | `/me/subscriptions` | Мои подписки |
++| PATCH | `/me/channel` | Название и описание своего канала (handle не меняется) |
++
++**Плейлисты** — `playlists`
++
++| Метод | Путь | Что делает |
++|---|---|---|
++| POST | `/playlists` | Создать |
++| GET | `/me/playlists` | Мои плейлисты (с отметкой, есть ли в них видео) |
++| GET / PATCH / DELETE | `/playlists/{id}` | Плейлист (только видимые вам видео) / изменить / удалить |
++| PUT / DELETE | `/playlists/{id}/videos/{video_id}` | Добавить / убрать видео |
++| PUT | `/playlists/{id}/order` | Новый порядок видео |
++
++**Картинки** (аватар, баннер, своя обложка) — `images`
++
++| Метод | Путь | Что делает |
++|---|---|---|
++| POST | `/images` | Билет загрузки картинки |
++| POST | `/images/{id}/complete` | Завершить загрузку, поставить в обработку (перекодирование в WebP) |
++| GET | `/images/{id}` | Статус обработки |
++
++**Модерация и администрирование** — `moderation`
++
++| Метод | Путь | Кому | Что делает |
++|---|---|---|---|
++| POST | `/videos/{id}/reports` | все вошедшие | Пожаловаться на видео |
++| GET | `/moderation/queue` | mod, admin | Очередь жалоб, сгруппированная по видео |
++| GET | `/moderation/hidden` | mod, admin | Скрытые видео |
++| POST | `/moderation/videos/{id}/hide`, `/restore`, `/reject-reports` | mod, admin | Скрыть / восстановить / отклонить жалобы |
++| GET | `/moderation/users/{handle}` | mod, admin | Аккаунт глазами модератора (роль, бан; без email) |
++| POST | `/moderation/users/{handle}/ban`, `/unban` | mod, admin | Бан (завершает все сессии) / разбан |
++| PUT | `/admin/users/{handle}/role` | admin | Назначить или снять роль модератора |
++| GET | `/admin/audit` | admin | Журнал действий модерации |
++
++**Служебные**: `GET /healthz` (процесс жив). `/readyz` (доступны БД и хранилище) и `/internal/media-auth` (проверка прав для nginx) снаружи недоступны.
+diff --git a/docs/operations.md b/docs/operations.md
+new file mode 100644
+index 0000000..830c76a
+--- /dev/null
++++ b/docs/operations.md
+@@ -0,0 +1,115 @@
++# Эксплуатация
++
++Короткий справочник для того, кто держит стенд: логи, бэкап и восстановление, обновление, типичные проблемы. Все команды запускаются из корня репозитория на хосте стенда.
++
++## Сервисы
++
++| Сервис | Что делает | Постоянный |
++|---|---|---|
++| `nginx` | TLS, статика SPA, `/api` → api, `/media` → Garage после `auth_request`, `/upload/raw` → Garage | да, единственный с портами 80/443 |
++| `api` | FastAPI | да |
++| `worker` | очередь задач: транскодирование, картинки, уборка | да |
++| `postgres` | данные и очередь `jobs` | да, том `pgdata` |
++| `garage` | S3-хранилище: бакеты `raw` и `media` | да, том `garage` |
++| `migrate`, `storage-init`, `bootstrap-admin` | миграции, бакеты и ключи, первый admin | одноразовые, при каждом `up` |
++| `seed` | демо-данные (профиль `seed`, запускает `deploy.sh`) | одноразовый |
++
++`docker compose ps` — все постоянные сервисы должны быть `healthy`.
++
++## Логи
++
++```bash
++docker compose logs -f --tail 100 api worker nginx   # вживую
++docker compose logs --since 1h worker                # за последний час
++```
++
++- nginx пишет access-лог в stdout: адрес, метод, путь **без query string** (presigned-подписи и курсоры в лог не попадают), статус, время.
++- api и worker пишут свои логи сами. Пароли, токены сессий и ключи хранилища в логи не выводятся; ошибки ffmpeg — только хвост stderr, пользователю показывается общий текст.
++- Логи контейнеров ротируются: 5 файлов по 10 МБ на сервис (`docker-compose.yml`, `x-hardening.logging`).
++
++Проверки: `https://<host>/healthz` — процесс api жив (доступно снаружи). Готовность (есть ли связь с БД и хранилищем) — только изнутри, снаружи `/readyz` не отдаётся:
++
++```bash
++docker compose exec api python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/readyz').read().decode())"
++```
++
++## Бэкап
++
++Данные живут в двух местах: PostgreSQL (всё, кроме файлов) и Garage (исходники и HLS). Бэкапить нужно оба, **в один момент времени**. Файл `.env` тоже нужен: без него ключи хранилища и пароли ролей БД не совпадут с данными. Храните `.env` отдельно от бэкапа данных и так же надёжно, как пароли.
++
++```bash
++# Вне репозитория: дамп с данными не должен оказаться рядом с git.
++B=${BACKUP_DIR:-$HOME/pogchamptube-backups}; mkdir -p "$B" && chmod 700 "$B"
++stamp=$(date -u +%Y%m%dT%H%M%SZ)
++
++# 1. Остановить запись: api и worker. Сайт будет недоступен на время бэкапа.
++docker compose stop api worker
++
++# 2. PostgreSQL: логический дамп в custom-формате.
++docker compose exec -T postgres sh -c 'pg_dump -U postgres -Fc "$POSTGRES_DB"' > "$B/db-$stamp.dump"
++
++# 3. Garage: снимок тома при остановленном сервисе (метаданные SQLite + блоки данных).
++docker compose stop garage
++docker run --rm -v pogchamptube_garage:/data:ro -v "$B:/backup" alpine:3.22 \
++    tar -czf "/backup/garage-$stamp.tar.gz" -C /data .
++
++# 4. Запустить обратно.
++docker compose up -d --wait nginx api worker
++```
++
++Остановка нужна для согласованности: иначе в дамп БД попадёт видео, чьих сегментов ещё нет в снимке Garage, или наоборот. Для стенда тестового задания минута простоя — разумная цена за простоту; бэкап без простоя и по расписанию — в [backlog](backlog.md).
++
++## Восстановление
++
++На том же хосте или на новом, с тем же `.env` (`B` — каталог бэкапов, как выше):
++
++```bash
++docker compose down                       # тома не трогаем
++docker compose up -d --wait postgres      # пустая или старая БД
++
++# PostgreSQL: пересоздать базу и залить дамп (роли создаёт init-скрипт на пустом томе).
++docker compose exec -T postgres sh -c 'dropdb -U postgres --if-exists "$POSTGRES_DB" && createdb -U postgres -O pct_owner "$POSTGRES_DB"'
++docker compose exec -T postgres sh -c 'pg_restore -U postgres -d "$POSTGRES_DB" --no-owner --role=pct_owner' < "$B/db-<stamp>.dump"
++
++# Garage: заменить содержимое тома.
++docker run --rm -v pogchamptube_garage:/data -v "$B:/backup:ro" alpine:3.22 \
++    sh -c 'rm -rf /data/* && tar -xzf /backup/garage-<stamp>.tar.gz -C /data'
++
++./deploy.sh --no-seed                     # поднимет стек, миграции догонят схему
++```
++
++Проверка после восстановления: `infra/scripts/smoke.sh https://<host>`, затем открыть пару видео, в том числе приватное.
++
++## Обновление
++
++```bash
++git pull
++./deploy.sh            # пересоберёт образы, применит новые миграции, перезапустит сервисы
++```
++
++- `deploy.sh` идемпотентен: секреты, сертификат и данные сохраняются. Ключи, появившиеся в новых версиях (например, `ADMIN_*`, `DEMO_*`), он сам допишет в существующий `.env`.
++- Миграции применяет одноразовый `migrate` до старта api и worker. Откат версии с откатом схемы — вручную: `docker compose run --rm migrate alembic downgrade <revision>`, затем старая версия кода.
++- Перед обновлением с миграциями — бэкап.
++- Демо-данные при обновлении не пересоздаются. Если демо-handle занят настоящим пользователем, seed пропускается с предупреждением и ничего не меняет.
++
++## Секреты
++
++Все секреты — в `.env` (права 600), генерирует `deploy.sh`, в git не попадают. Шаблон без значений — `.env.example`.
++
++- Пароль первого admin и демо-пароли печатаются один раз, при генерации. Потом их можно посмотреть только в `.env` на хосте.
++- Ротация паролей ролей БД и ключей Garage — ручная операция (сменить в БД и хранилище, затем в `.env`, затем `docker compose up -d`); автоматизации нет, см. [backlog](backlog.md).
++
++## Частые проблемы
++
++| Симптом | Причина и что делать |
++|---|---|
++| Браузер предупреждает о сертификате | Self-signed ([ADR-0005](adr/0005-self-signed-tls.md)). Принять один раз. Для домена — Let's Encrypt, в бэклоге. |
++| `deploy.sh`: порт 80/443 занят | Другой веб-сервер на хосте. `sudo ss -ltnp 'sport = :443'`, остановить его. |
++| Видео долго в «Обработке» | `docker compose logs worker`. Обработка последовательная; одновременно в очереди у пользователя не больше 3 видео. Задача с истёкшей арендой вернётся в очередь сама. |
++| Видео в статусе «Ошибка обработки» | Файл не видео или не прошёл проверки (длительность, разрешение, кодек). Причина видна владельцу в «Мои видео», подробности — в логах worker. |
++| Плеер не грузит видео, в консоли 404 на `/media` | Видео приватное/скрытое, а сессия не та, или видео ещё не готово. Если 404 у владельца на готовом видео — `docker compose logs nginx api` и проверка готовности (см. «Логи»). |
++| Изменения не сохраняются, ответ 403 `csrf_failed` | Сайт открыт не по тому адресу, с которым развёрнут (`PUBLIC_ORIGIN` в `.env`). Открыть по нему или переразвернуть: `./deploy.sh --host <адрес>`. |
++| `bootstrap-admin` завершился с ошибкой, api не стартует | Нет `ADMIN_EMAIL`/`ADMIN_PASSWORD` в `.env` (старый `.env` и запуск через `docker compose up` вместо `deploy.sh`) или `ADMIN_EMAIL` занят обычным пользователем. Запустить `./deploy.sh` или поменять `ADMIN_EMAIL`. |
++| Тесты бэкенда: нет базы `pogchamptube_test` | Стенд развёрнут до этапа 3. Создать один раз вручную: SQL в `infra/postgres/init-roles.sh`. |
++| e2e на Windows/macOS не достучаться до стенда | `infra/scripts/e2e.sh` использует host-сеть Docker: в Docker Desktop включить Settings → Resources → Network → host networking. |
++| Кончается место на диске | `docker system df`. Старые образы — `docker image prune`. Исходники видео удаляются после обработки, HLS — при удалении видео. |

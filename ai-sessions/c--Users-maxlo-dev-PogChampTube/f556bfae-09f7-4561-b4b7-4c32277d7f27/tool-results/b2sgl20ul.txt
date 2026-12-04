@@ -1,0 +1,936 @@
+diff --git a/backend/app/main.py b/backend/app/main.py
+index 5cf485c..ecd9946 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -10,6 +10,7 @@ from app.modules.channels.router import router as channels_router
+ from app.modules.comments.router import router as comments_router
+ from app.modules.feed.router import router as feed_router
+ from app.modules.health.router import router as health_router
++from app.modules.history.router import router as history_router
+ from app.modules.images.router import router as images_router
+ from app.modules.media_auth.router import router as media_auth_router
+ from app.modules.moderation.router import router as moderation_router
+@@ -44,6 +45,7 @@ def create_app() -> FastAPI:
+     app.include_router(channels_router)
+     app.include_router(playlists_router)
+     app.include_router(feed_router)
++    app.include_router(history_router)
+     app.include_router(images_router)
+     app.include_router(moderation_router)
+     return app
+diff --git a/backend/app/models.py b/backend/app/models.py
+index cb5243a..af261c4 100644
+--- a/backend/app/models.py
++++ b/backend/app/models.py
+@@ -9,7 +9,7 @@ from app.modules.playlists.models import Playlist, PlaylistItem
+ from app.modules.reactions.models import VideoReaction
+ from app.modules.subscriptions.models import Subscription
+ from app.modules.users.models import Channel, User
+-from app.modules.videos.models import Video, VideoAccess, VideoView
++from app.modules.videos.models import Video, VideoAccess, VideoView, WatchHistory
+ from app.worker.models import Job
+ 
+ __all__ = [
+@@ -29,4 +29,5 @@ __all__ = [
+     "VideoAccess",
+     "VideoReaction",
+     "VideoView",
++    "WatchHistory",
+ ]
+diff --git a/backend/app/modules/feed/router.py b/backend/app/modules/feed/router.py
+index f7c54f9..ad060c8 100644
+--- a/backend/app/modules/feed/router.py
++++ b/backend/app/modules/feed/router.py
+@@ -22,11 +22,15 @@ Db = Annotated[AsyncSession, Depends(get_db)]
+ @router.get(
+     "/feed",
+     summary="Home feed: newest public videos",
++    description="`kind=videos` leaves Shorts out (the home grid), `kind=shorts` lists only "
++    "Shorts (vertical, at most 3 minutes), `all` (default) — both.",
+     response_model=Page[VideoCard],
+     responses=responses(422),
+ )
+-async def home(db: Db, cursor: Cursor = None, limit: Limit = 24) -> Page[VideoCard]:
+-    return await service.home(db, cursor, limit)
++async def home(
++    db: Db, cursor: Cursor = None, limit: Limit = 24, kind: service.FeedKind = "all"
++) -> Page[VideoCard]:
++    return await service.home(db, cursor, limit, kind)
+ 
+ 
+ @router.get(
+diff --git a/backend/app/modules/feed/service.py b/backend/app/modules/feed/service.py
+index a63e4eb..0cc5440 100644
+--- a/backend/app/modules/feed/service.py
++++ b/backend/app/modules/feed/service.py
+@@ -2,22 +2,28 @@
+ 
+ import re
+ import uuid
++from typing import Literal
+ 
+-from sqlalchemy import and_, func, literal, or_, select
++from sqlalchemy import and_, func, literal, not_, or_, select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from app.core import pagination, policies
+ from app.modules.users.models import User
+ from app.modules.videos import service as videos
+-from app.modules.videos.models import Video
++from app.modules.videos.models import Video, shorts_clause
+ from app.modules.videos.presenters import VideoCard, video_card
+ 
+ MAX_SEARCH_OFFSET = 500
+ SIMILARITY = 0.3
+ 
+ 
+-async def home(db: AsyncSession, cursor: str | None, limit: int) -> pagination.Page[VideoCard]:
+-    """Newest listed videos first, keyset pagination (FEED-01)."""
++FeedKind = Literal["all", "videos", "shorts"]
++
++
++async def home(
++    db: AsyncSession, cursor: str | None, limit: int, kind: FeedKind = "all"
++) -> pagination.Page[VideoCard]:
++    """Newest listed videos first, keyset pagination (FEED-01); optionally only or no Shorts."""
+     after = pagination.decode(cursor)
+     async with db.begin():
+         q = (
+@@ -25,6 +31,10 @@ async def home(db: AsyncSession, cursor: str | None, limit: int) -> pagination.P
+             .where(policies.listed_videos_clause())
+             .order_by(Video.published_at.desc(), Video.id.desc())
+         )
++        if kind == "shorts":
++            q = q.where(shorts_clause())
++        elif kind == "videos":
++            q = q.where(not_(shorts_clause()))
+         if after:
+             q = q.where(
+                 or_(
+diff --git a/backend/app/modules/history/__init__.py b/backend/app/modules/history/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/backend/app/modules/history/router.py b/backend/app/modules/history/router.py
+new file mode 100644
+index 0000000..7c5e5bb
+--- /dev/null
++++ b/backend/app/modules/history/router.py
+@@ -0,0 +1,53 @@
++"""HTTP layer for «История»."""
++
++import uuid
++from typing import Annotated
++
++from fastapi import APIRouter, Depends, Path, Response, status
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.core.db import get_db
++from app.core.errors import responses
++from app.core.pagination import Cursor, Limit, Page
++from app.core.security import CurrentUser
++from app.modules.history import service
++from app.modules.history.service import HistoryItem
++
++router = APIRouter(prefix="/api/v1/me/history", tags=["history"])
++Db = Annotated[AsyncSession, Depends(get_db)]
++
++
++@router.get(
++    "",
++    summary="My watch history, latest first",
++    description="Videos I started playing (one entry per video). Videos I can no longer see "
++    "are left out.",
++    response_model=Page[HistoryItem],
++    responses=responses(401, 422),
++)
++async def list_history(
++    user: CurrentUser, db: Db, cursor: Cursor = None, limit: Limit = 30
++) -> Page[HistoryItem]:
++    return await service.list_history(db, user, cursor, limit)
++
++
++@router.delete(
++    "/{video_id}",
++    status_code=status.HTTP_204_NO_CONTENT,
++    summary="Remove one video from my history (idempotent)",
++    responses=responses(401, 422),
++)
++async def remove(video_id: Annotated[uuid.UUID, Path()], user: CurrentUser, db: Db) -> Response:
++    await service.remove(db, user, video_id)
++    return Response(status_code=status.HTTP_204_NO_CONTENT)
++
++
++@router.delete(
++    "",
++    status_code=status.HTTP_204_NO_CONTENT,
++    summary="Clear my whole watch history",
++    responses=responses(401),
++)
++async def clear(user: CurrentUser, db: Db) -> Response:
++    await service.clear(db, user)
++    return Response(status_code=status.HTTP_204_NO_CONTENT)
+diff --git a/backend/app/modules/history/service.py b/backend/app/modules/history/service.py
+new file mode 100644
+index 0000000..5740b62
+--- /dev/null
++++ b/backend/app/modules/history/service.py
+@@ -0,0 +1,68 @@
++"""«История» (HIST-*): videos the signed-in user started playing, latest first.
++
++Only videos the user may still see are listed (viewable_videos_clause): a video made private
++or hidden after it was watched disappears from the history instead of leaking its title.
++"""
++
++import uuid
++from datetime import datetime
++
++from pydantic import BaseModel
++from sqlalchemy import and_, delete, or_, select
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.core import pagination, policies
++from app.modules.users.models import User
++from app.modules.videos.models import Video, WatchHistory
++from app.modules.videos.presenters import VideoCard, video_card
++
++
++class HistoryItem(BaseModel):
++    video: VideoCard
++    watched_at: datetime
++
++
++async def list_history(
++    db: AsyncSession, actor: User, cursor: str | None, limit: int
++) -> pagination.Page[HistoryItem]:
++    after = pagination.decode(cursor)
++    async with db.begin():
++        q = (
++            # Viewable rows only; on top of that, a thumbnail only where media may be shown.
++            select(WatchHistory.watched_at, Video, policies.playable_clause())
++            .join(Video, Video.id == WatchHistory.video_id)
++            .where(WatchHistory.user_id == actor.id, policies.viewable_videos_clause(actor))
++            .order_by(WatchHistory.watched_at.desc(), WatchHistory.video_id.desc())
++        )
++        if after:
++            q = q.where(
++                or_(
++                    WatchHistory.watched_at < after[0],
++                    and_(WatchHistory.watched_at == after[0], WatchHistory.video_id < after[1]),
++                )
++            )
++        rows = (await db.execute(q.limit(limit + 1))).all()
++        items = [
++            HistoryItem(video=video_card(v, can_play=playable), watched_at=at)
++            for at, v, playable in rows[:limit]
++        ]
++        last = rows[limit - 1] if len(rows) > limit else None
++        return pagination.Page(
++            items=items,
++            next_cursor=pagination.encode(last[0], last[1].id) if last else None,
++        )
++
++
++async def remove(db: AsyncSession, actor: User, video_id: uuid.UUID) -> None:
++    """Idempotent: removing what is not there is fine (only the actor's own rows match)."""
++    async with db.begin():
++        await db.execute(
++            delete(WatchHistory).where(
++                WatchHistory.user_id == actor.id, WatchHistory.video_id == video_id
++            )
++        )
++
++
++async def clear(db: AsyncSession, actor: User) -> None:
++    async with db.begin():
++        await db.execute(delete(WatchHistory).where(WatchHistory.user_id == actor.id))
+diff --git a/backend/app/modules/videos/models.py b/backend/app/modules/videos/models.py
+index ce05080..1ea7af0 100644
+--- a/backend/app/modules/videos/models.py
++++ b/backend/app/modules/videos/models.py
+@@ -14,9 +14,11 @@ from sqlalchemy import (
+     Integer,
+     LargeBinary,
+     Text,
++    and_,
+     text,
+ )
+ from sqlalchemy.orm import Mapped, mapped_column, relationship
++from sqlalchemy.sql.elements import ColumnElement
+ 
+ from app.core.db import Base, CreatedAtMixin, TimestampMixin
+ from app.modules.users.models import Channel
+@@ -148,3 +150,42 @@ class VideoView(Base):
+     )
+     viewer_key: Mapped[bytes] = mapped_column(LargeBinary(32), primary_key=True)
+     day: Mapped[date] = mapped_column(Date, primary_key=True, index=True)
++
++
++# --- Shorts: decided by the media itself, after processing (no flag to set or fake) ---
++
++SHORT_MAX_DURATION_S = 180
++
++
++def is_short(video: Video) -> bool:
++    """Vertical and at most 3 minutes, like YouTube Shorts."""
++    return (
++        video.width is not None
++        and video.height is not None
++        and video.duration_s is not None
++        and video.height > video.width
++        and video.duration_s <= SHORT_MAX_DURATION_S
++    )
++
++
++def shorts_clause() -> ColumnElement[bool]:
++    """SQL form of is_short (the two must agree; tested)."""
++    return and_(Video.height > Video.width, Video.duration_s <= SHORT_MAX_DURATION_S)
++
++
++class WatchHistory(Base):
++    """«История»: the last time a signed-in user started playing a video (one row per pair).
++    Written together with the view counter; listed through viewable_videos_clause."""
++
++    __tablename__ = "watch_history"
++    __table_args__ = (Index("ix_watch_history_user_recent", "user_id", text("watched_at DESC")),)
++
++    user_id: Mapped[uuid.UUID] = mapped_column(
++        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
++    )
++    video_id: Mapped[uuid.UUID] = mapped_column(
++        ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True, index=True
++    )
++    watched_at: Mapped[datetime] = mapped_column(
++        DateTime(timezone=True), nullable=False, server_default=text("now()")
++    )
+diff --git a/backend/app/modules/videos/presenters.py b/backend/app/modules/videos/presenters.py
+index 5d77d64..9503dfa 100644
+--- a/backend/app/modules/videos/presenters.py
++++ b/backend/app/modules/videos/presenters.py
+@@ -10,7 +10,9 @@ from pydantic import BaseModel
+ from app.core.storage import media_url
+ from app.modules.auth.schemas import ChannelBrief
+ from app.modules.users.models import Channel
+-from app.modules.videos.models import Video, VideoStatus, VideoVisibility
++from app.modules.videos.models import Video, VideoStatus, VideoVisibility, is_short
++
++SNIPPET_LEN = 160
+ 
+ 
+ def channel_brief(channel: Channel) -> ChannelBrief:
+@@ -32,6 +34,8 @@ class VideoCard(BaseModel):
+     visibility: VideoVisibility
+     status: VideoStatus
+     channel: ChannelBrief
++    is_short: bool  # vertical and at most 3 minutes
++    description_snippet: str  # first lines of the description, for search results
+ 
+ 
+ def video_card(video: Video, *, can_play: bool = True) -> VideoCard:
+@@ -45,4 +49,6 @@ def video_card(video: Video, *, can_play: bool = True) -> VideoCard:
+         visibility=video.visibility,
+         status=video.status,
+         channel=channel_brief(video.channel),
++        is_short=is_short(video),
++        description_snippet=video.description[:SNIPPET_LEN],
+     )
+diff --git a/backend/app/modules/videos/views.py b/backend/app/modules/videos/views.py
+index b859b7b..be6df04 100644
+--- a/backend/app/modules/videos/views.py
++++ b/backend/app/modules/videos/views.py
+@@ -1,4 +1,5 @@
+ """View counting (SOC-09): one view per viewer per day, deduplicated in video_views.
++For signed-in viewers the same call also updates «История» (watch_history).
+ 
+ The viewer key is an HMAC with a server secret — of the user id for signed-in viewers, of
+ (ip, user agent, day) for anonymous ones — so the table never stores IPs (database.md).
+@@ -9,7 +10,7 @@ import hmac
+ import uuid
+ from datetime import UTC, datetime
+ 
+-from sqlalchemy import update
++from sqlalchemy import func, update
+ from sqlalchemy.dialects.postgresql import insert
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+@@ -17,7 +18,7 @@ from app.core.config import get_settings
+ from app.core.errors import NotFound
+ from app.modules.users.models import User
+ from app.modules.videos import service as videos
+-from app.modules.videos.models import Video, VideoView
++from app.modules.videos.models import Video, VideoView, WatchHistory
+ 
+ MIN_SECRET_LEN = 32
+ 
+@@ -44,6 +45,15 @@ async def record_view(
+             raise NotFound()  # VIS-04
+         if not can_play:  # nothing was played (e.g. the owner on a processing video)
+             return
++        if actor is not None:  # history: one row per video, moved to the top on every play
++            await db.execute(
++                insert(WatchHistory)
++                .values(user_id=actor.id, video_id=video_id)
++                .on_conflict_do_update(
++                    index_elements=[WatchHistory.user_id, WatchHistory.video_id],
++                    set_={"watched_at": func.now()},
++                )
++            )
+         inserted = await db.scalar(
+             insert(VideoView)
+             .values(
+diff --git a/backend/app/worker/ffmpeg.py b/backend/app/worker/ffmpeg.py
+index 69999a4..d7d39cd 100644
+--- a/backend/app/worker/ffmpeg.py
++++ b/backend/app/worker/ffmpeg.py
+@@ -101,6 +101,24 @@ def _fps(rate: str | None) -> float:
+         return 0.0
+ 
+ 
++def _rotation(stream: dict[str, object]) -> int:
++    """Display rotation in degrees, normalised to 0/90/180/270 (side data or legacy tag)."""
++    raw: object = None
++    side = stream.get("side_data_list")
++    if isinstance(side, list):
++        for item in side:
++            if isinstance(item, dict) and "rotation" in item:
++                raw = item["rotation"]
++                break
++    if raw is None:
++        tags = stream.get("tags")
++        raw = tags.get("rotate") if isinstance(tags, dict) else None
++    try:
++        return round(float(str(raw)) / 90) * 90 % 360 if raw is not None else 0
++    except ValueError:
++        return 0
++
++
+ async def probe(path: Path) -> ProbeResult:
+     out = await run(
+         [
+@@ -129,11 +147,16 @@ async def probe(path: Path) -> ProbeResult:
+         duration = float(fmt.get("duration") or v.get("duration") or 0)
+     except ValueError:
+         duration = 0.0
++    width, height = int(v.get("width") or 0), int(v.get("height") or 0)
++    if _rotation(v) in (90, 270):
++        # Phones store portrait video as landscape frames + a display matrix. ffmpeg
++        # auto-rotates while transcoding, so all sizes must use the displayed orientation.
++        width, height = height, width
+     return ProbeResult(
+         format_names=frozenset(str(fmt.get("format_name", "")).split(",")),
+         duration_s=duration,
+-        width=int(v.get("width") or 0),
+-        height=int(v.get("height") or 0),
++        width=width,
++        height=height,
+         fps=_fps(v.get("avg_frame_rate")) or _fps(v.get("r_frame_rate")),
+         video_index=int(v.get("index", 0)),
+         audio_index=int(audios[0].get("index", 0)) if audios else None,
+@@ -220,14 +243,22 @@ async def transcode_variant(
+ 
+ 
+ async def thumbnail(
+-    src: Path, dest: Path, at_s: float, *, video_index: int, timeout_s: float = 120
++    src: Path,
++    dest: Path,
++    at_s: float,
++    *,
++    video_index: int,
++    portrait: bool = False,
++    timeout_s: float = 120,
+ ) -> None:
++    """A 1280x720 cover, or 720x1280 for Shorts; the frame is letterboxed, never cropped."""
++    w, h = (720, 1280) if portrait else (1280, 720)
+     await run(
+         [
+             "ffmpeg", "-nostdin", "-y", "-v", "error", *SAFE_INPUT,
+             "-ss", f"{at_s:.2f}", "-i", str(src), "-map", f"0:{video_index}", "-frames:v", "1",
+-            "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
+-            "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black",
++            "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
++            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black",
+             "-q:v", "3", str(dest),
+         ],
+         timeout_s=timeout_s,
+@@ -246,29 +277,38 @@ def master_playlist(entries: list[tuple[Variant, int, int]]) -> str:
+ # --- demo content (scripts/seed.py): generated locally, never from user input ---
+ 
+ DEMO_PATTERNS = {
+-    "testsrc2": "testsrc2=size=1280x720:rate=25",
+-    "bars": "smptehdbars=size=1280x720:rate=25",
+-    "mandelbrot": "mandelbrot=size=1280x720:rate=25",
+-    "life": "life=size=1280x720:rate=25:mold=10:ratio=0.1:death_color=#202040:life_color=#40c0ff",
+-    "rgb": "rgbtestsrc=size=1280x720:rate=25",
+-    "gradient": "gradients=size=1280x720:rate=25:speed=0.02",
++    "testsrc2": "testsrc2=rate=25",
++    "bars": "smptehdbars=rate=25",
++    "mandelbrot": "mandelbrot=rate=25",
++    "life": "life=rate=25:mold=10:ratio=0.1:death_color=#202040:life_color=#40c0ff",
++    "rgb": "rgbtestsrc=rate=25",
++    "gradient": "gradients=rate=25:speed=0.02",
+ }
+ DEMO_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+ 
+ 
+ async def generate_demo_video(
+-    dest: Path, *, pattern: str, caption: str, hue: int, tone_hz: int, duration_s: int
++    dest: Path,
++    *,
++    pattern: str,
++    caption: str,
++    hue: int,
++    tone_hz: int,
++    duration_s: int,
++    vertical: bool = False,
+ ) -> None:
+     """A synthetic test-pattern clip with a caption and a sine tone. Only lavfi generators
+     (no input file, no protocol access), so nothing untrusted is decoded here. The caption
+     goes through a text file with expansion off: no filter-graph escaping to get wrong.
+     lavfi is the one input format outside FORMAT_WHITELIST: the graph is built only from the
+     constants above and integers, and the protocol whitelist still applies."""
++    size = "720x1280" if vertical else "1280x720"  # vertical clips are Shorts
+     caption_file = dest.with_suffix(".txt")
+     caption_file.write_text(caption, encoding="utf-8")
+     video = (
+-        f"{DEMO_PATTERNS[pattern]},hue=h={int(hue)},"
+-        f"drawtext=fontfile={DEMO_FONT}:textfile={caption_file}:expansion=none:fontsize=52:"
++        f"{DEMO_PATTERNS[pattern]}:size={size},hue=h={int(hue)},"
++        f"drawtext=fontfile={DEMO_FONT}:textfile={caption_file}:expansion=none:"
++        f"fontsize={40 if vertical else 52}:"
+         "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=24:"
+         "x=(w-text_w)/2:y=h-text_h-80"
+     )
+@@ -280,7 +320,8 @@ async def generate_demo_video(
+                 "-protocol_whitelist", "file,pipe", "-f", "lavfi",
+                 "-i", f"sine=frequency={int(tone_hz)}:sample_rate=48000",
+                 "-t", str(int(duration_s)), "-shortest",
+-                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
++                # Few threads: x264 allocates per thread, the seed container has 512 MB.
++                "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt", "yuv420p",
+                 "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(dest),
+             ],
+             timeout_s=120,
+diff --git a/backend/app/worker/handlers/transcode.py b/backend/app/worker/handlers/transcode.py
+index 67de75c..37da79d 100644
+--- a/backend/app/worker/handlers/transcode.py
++++ b/backend/app/worker/handlers/transcode.py
+@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+ 
+ from app.core import storage
+ from app.core.config import get_settings
+-from app.modules.videos.models import Video, VideoStatus
++from app.modules.videos.models import SHORT_MAX_DURATION_S, Video, VideoStatus
+ from app.worker import ffmpeg
+ 
+ logger = logging.getLogger(__name__)
+@@ -73,7 +73,12 @@ async def run(
+             entries.append((variant, w, h))
+         (out / "master.m3u8").write_text(ffmpeg.master_playlist(entries), encoding="utf-8")
+         await ffmpeg.thumbnail(
+-            src, out / "thumb.jpg", at_s=probe.duration_s * 0.1, video_index=probe.video_index
++            src,
++            out / "thumb.jpg",
++            at_s=probe.duration_s * 0.1,
++            video_index=probe.video_index,
++            # Shorts get a vertical cover (same rule as videos.models.is_short).
++            portrait=probe.height > probe.width and round(probe.duration_s) <= SHORT_MAX_DURATION_S,
+         )
+ 
+         prefix = f"v/{video_id}/"
+diff --git a/backend/migrations/versions/20261203_0006_watch_history.py b/backend/migrations/versions/20261203_0006_watch_history.py
+new file mode 100644
+index 0000000..c7ba6e2
+--- /dev/null
++++ b/backend/migrations/versions/20261203_0006_watch_history.py
+@@ -0,0 +1,58 @@
++"""Watch history («История»).
++
++Revision ID: 0006
++Revises: 0005
++Create Date: 2026-12-03
++"""
++
++from collections.abc import Sequence
++
++import sqlalchemy as sa
++from alembic import op
++
++revision: str = "0006"
++down_revision: str | None = "0005"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    op.create_table(
++        "watch_history",
++        sa.Column("user_id", sa.Uuid(), nullable=False),
++        sa.Column("video_id", sa.Uuid(), nullable=False),
++        sa.Column(
++            "watched_at",
++            sa.DateTime(timezone=True),
++            server_default=sa.text("now()"),
++            nullable=False,
++        ),
++        sa.ForeignKeyConstraint(
++            ["user_id"],
++            ["users.id"],
++            name=op.f("fk_watch_history_user_id_users"),
++            ondelete="CASCADE",
++        ),
++        sa.ForeignKeyConstraint(
++            ["video_id"],
++            ["videos.id"],
++            name=op.f("fk_watch_history_video_id_videos"),
++            ondelete="CASCADE",
++        ),
++        sa.PrimaryKeyConstraint("user_id", "video_id", name=op.f("pk_watch_history")),
++    )
++    op.create_index(
++        "ix_watch_history_user_recent",
++        "watch_history",
++        ["user_id", sa.literal_column("watched_at DESC")],
++        unique=False,
++    )
++    op.create_index(op.f("ix_watch_history_video_id"), "watch_history", ["video_id"], unique=False)
++    # Grants: pct_api gets DML through the default privileges (init-roles.sh); the worker
++    # never touches the table (rows go away with ON DELETE CASCADE, run as the owner).
++
++
++def downgrade() -> None:
++    op.drop_index(op.f("ix_watch_history_video_id"), table_name="watch_history")
++    op.drop_index("ix_watch_history_user_recent", table_name="watch_history")
++    op.drop_table("watch_history")
+diff --git a/backend/scripts/seed.py b/backend/scripts/seed.py
+index f56a94b..be640a6 100644
+--- a/backend/scripts/seed.py
++++ b/backend/scripts/seed.py
+@@ -25,6 +25,7 @@ from dataclasses import dataclass
+ from datetime import timedelta
+ from pathlib import Path
+ 
++from boto3.s3.transfer import TransferConfig
+ from sqlalchemy import func, or_, select, update
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+@@ -77,6 +78,7 @@ class DemoVideo:
+     description: str
+     pattern: str
+     visibility: VideoVisibility = VideoVisibility.public
++    vertical: bool = False  # vertical and short: a Short
+ 
+ 
+ V = DemoVideo
+@@ -111,6 +113,22 @@ VIDEOS = [
+ ]
+ SPAM_TITLE = VIDEOS[-1].title
+ 
++
++def S(owner: str, title: str, pattern: str) -> DemoVideo:
++    return DemoVideo(owner, title, "#shorts", pattern, vertical=True)
++
++
++SHORTS = [
++    S("anna", "Лук за 15 секунд", "gradient"),
++    S("anna", "Кофе в турке", "bars"),
++    S("boris", "Рассвет в горах", "mandelbrot"),
++    S("boris", "Узел за 10 секунд", "rgb"),
++    S("vera", "Python: 1 трюк", "testsrc2"),
++    S("vera", "Git: отмена коммита", "bars"),
++    S("gleb", "Рифф дня #1", "life"),
++    S("dina", "Скетч за минуту", "gradient"),
++]
++
+ COMMENTS = [
+     "Отличное видео, спасибо!",
+     "Сделайте продолжение, пожалуйста",
+@@ -152,7 +170,8 @@ async def upload(db: AsyncSession, owner: User, v: DemoVideo, index: int, tmp: P
+         caption=v.title,
+         hue=rng.randrange(0, 360, 15),
+         tone_hz=rng.choice([220, 330, 440, 550, 660]),
+-        duration_s=rng.randint(8, 16),
++        duration_s=rng.randint(10, 25) if v.vertical else rng.randint(8, 16),
++        vertical=v.vertical,
+     )
+     created = await videos.create_video(
+         db, owner, VideoCreateIn(title=v.title, description=v.description, visibility=v.visibility)
+@@ -166,6 +185,8 @@ async def upload(db: AsyncSession, owner: User, v: DemoVideo, index: int, tmp: P
+         get_settings().s3_bucket_raw,
+         raw_key,
+         ExtraArgs={"ContentType": "video/mp4"},
++        # One thread: s3transfer's default pool keeps ~80 MB of buffers next to ffmpeg.
++        Config=TransferConfig(use_threads=False),
+     )
+     path.unlink()
+     # The per-user in-flight limit (3) applies to the seed too. Wait for a free slot first:
+@@ -220,7 +241,7 @@ async def wait_ready(db: AsyncSession, ids: list[uuid.UUID]) -> None:
+ 
+ async def social(db: AsyncSession, users: dict[str, User], ids: dict[str, uuid.UUID]) -> None:
+     viewers = [u for h, u in users.items() if h != "moderator"]
+-    owner_of = {v.title: v.owner for v in VIDEOS}
++    owner_of = {v.title: v.owner for v in VIDEOS + SHORTS}
+     public = [t for t in ids if t != SPAM_TITLE and t != "Ночь в палатке под дождём"]
+ 
+     for user in viewers:  # subscriptions
+@@ -321,11 +342,57 @@ async def previous_run(db: AsyncSession) -> str:
+     return "loaded" if ours == set(handles) and len(rows) == len(handles) else "conflict"
+ 
+ 
++async def add_missing_shorts(db: AsyncSession) -> None:
++    """Additive upgrade of an already seeded stand: upload the demo Shorts its demo accounts
++    do not have yet, with a few likes and views. Never touches anything else."""
++    async with db.begin():
++        owners = {
++            u.channel.handle: u
++            for u in (
++                await db.scalars(
++                    select(User)
++                    .join(Channel, Channel.id == User.id)
++                    .where(User.email.endswith("@" + EMAIL_DOMAIN))
++                )
++            ).all()
++        }
++        have = set(
++            (
++                await db.scalars(
++                    select(Video.title).where(
++                        Video.channel_id.in_([u.id for u in owners.values()]),
++                        Video.title.in_([s.title for s in SHORTS]),
++                    )
++                )
++            ).all()
++        )
++    missing = [s for s in SHORTS if s.title not in have and s.owner in owners]
++    if not missing:
++        log.info("demo data already loaded; nothing to do")
++        return
++    ids: dict[str, uuid.UUID] = {}
++    with tempfile.TemporaryDirectory() as tmp:
++        for i, v in enumerate(missing):
++            ids[v.title] = await upload(db, owners[v.owner], v, i, Path(tmp))
++            log.info("uploaded short %d/%d: %s", i + 1, len(missing), v.title)
++    await wait_ready(db, list(ids.values()))
++    await spread_dates(db, list(ids.values()))
++    viewers = [u for h, u in owners.items() if h != "moderator"]
++    owner_of = {s.title: s.owner for s in missing}
++    for title, vid in ids.items():
++        for user in viewers:
++            if user.channel.handle != owner_of[title] and rng.random() < 0.6:
++                await reactions.set_reaction(db, user, vid, "like")
++        for n in range(rng.randint(20, 200)):
++            await views.record_view(db, None, vid, f"198.51.100.{n % 250 + 1}")
++    log.info("added %d demo Shorts", len(ids))
++
++
+ async def seed(password: str, moderator_password: str) -> int:
+     async with get_sessionmaker()() as db:
+         state = await previous_run(db)
+         if state == "loaded":
+-            log.info("demo data already loaded; nothing to do")
++            await add_missing_shorts(db)  # demo data from before Shorts existed
+             return 0
+         if state == "conflict":
+             log.warning(
+@@ -337,9 +404,9 @@ async def seed(password: str, moderator_password: str) -> int:
+         log.info("created %d demo accounts", len(users))
+         ids: dict[str, uuid.UUID] = {}
+         with tempfile.TemporaryDirectory() as tmp:
+-            for i, v in enumerate(VIDEOS):
++            for i, v in enumerate(VIDEOS + SHORTS):
+                 ids[v.title] = await upload(db, users[v.owner], v, i, Path(tmp))
+-                log.info("uploaded %d/%d: %s", i + 1, len(VIDEOS), v.title)
++                log.info("uploaded %d/%d: %s", i + 1, len(VIDEOS) + len(SHORTS), v.title)
+         await wait_ready(db, list(ids.values()))
+         await spread_dates(db, list(ids.values()))
+         await social(db, users, ids)
+diff --git a/backend/tests/test_history_shorts.py b/backend/tests/test_history_shorts.py
+new file mode 100644
+index 0000000..056a8e5
+--- /dev/null
++++ b/backend/tests/test_history_shorts.py
+@@ -0,0 +1,176 @@
++"""Watch history (HIST-*) and Shorts (SHORT-*), added in stage 8."""
++
++import io
++import itertools
++import subprocess
++import uuid
++from collections.abc import Callable
++from pathlib import Path
++from types import SimpleNamespace
++from typing import Any
++
++import httpx
++import pytest
++from PIL import Image
++from sqlalchemy import select
++
++from app.core.db import get_engine
++from app.modules.videos.models import Video, is_short, shorts_clause
++from tests.conftest import FIXTURES, make_video_file, run_one, signup, sql, upload_video
++from tests.test_social import make_video
++
++pytestmark = pytest.mark.anyio
++Make = Callable[..., httpx.AsyncClient]
++
++
++async def set_dims(vid: uuid.UUID, width: int, height: int, duration: int) -> None:
++    await sql(
++        "UPDATE videos SET width = :w, height = :h, duration_s = :d WHERE id = :id",
++        w=width,
++        h=height,
++        d=duration,
++        id=vid,
++    )
++
++
++async def history(c: httpx.AsyncClient, **params: Any) -> list[str]:
++    r = await c.get("/api/v1/me/history", params=params)
++    assert r.status_code == 200, r.text
++    return [i["video"]["title"] for i in r.json()["items"]]
++
++
++# --- watch history ---
++
++
++async def test_history_lists_played_videos_latest_first_without_repeats(make_client: Make) -> None:
++    fan, _ = await signup(make_client, "fan")
++    _, oid = await signup(make_client, "owner")
++    one = await make_video(oid, "one")
++    two = await make_video(oid, "two")
++    for vid in (one, two, one):  # replaying moves a video back to the top
++        assert (await fan.post(f"/api/v1/videos/{vid}/view")).status_code == 204
++    assert await history(fan) == ["one", "two"]
++    # Keyset pagination.
++    page = (await fan.get("/api/v1/me/history", params={"limit": 1})).json()
++    assert [i["video"]["title"] for i in page["items"]] == ["one"]
++    rest = await history(fan, limit=1, cursor=page["next_cursor"])
++    assert rest == ["two"]
++
++
++async def test_history_is_private_and_needs_login(make_client: Make) -> None:
++    fan, _ = await signup(make_client, "fan")
++    other, _ = await signup(make_client, "other")
++    _, oid = await signup(make_client, "owner")
++    vid = await make_video(oid, "watched")
++    await fan.post(f"/api/v1/videos/{vid}/view")
++    anon = make_client()
++    await anon.post(f"/api/v1/videos/{vid}/view")  # anonymous plays leave no history
++    assert await history(other) == []
++    assert (await anon.get("/api/v1/me/history")).status_code == 401
++    assert await sql("SELECT count(*) FROM watch_history") == [(1,)]
++    # Someone else's DELETE cannot touch my rows.
++    assert (await other.delete(f"/api/v1/me/history/{vid}")).status_code == 204
++    assert await history(fan) == ["watched"]
++
++
++async def test_videos_that_became_invisible_drop_out_of_history(make_client: Make) -> None:
++    owner, oid = await signup(make_client, "owner")
++    fan, _ = await signup(make_client, "fan")
++    vid = await make_video(oid, "soon private")
++    await fan.post(f"/api/v1/videos/{vid}/view")
++    await owner.patch(f"/api/v1/videos/{vid}", json={"visibility": "private"})
++    assert await history(fan) == []  # the title does not leak through the history
++    await owner.patch(f"/api/v1/videos/{vid}", json={"visibility": "public"})
++    assert await history(fan) == ["soon private"]
++    await sql("UPDATE videos SET moderation_state = 'hidden' WHERE id = :v", v=vid)
++    assert await history(fan) == []
++
++
++async def test_remove_one_and_clear_history(make_client: Make) -> None:
++    fan, _ = await signup(make_client, "fan")
++    _, oid = await signup(make_client, "owner")
++    a = await make_video(oid, "a")
++    b = await make_video(oid, "b")
++    for vid in (a, b):
++        await fan.post(f"/api/v1/videos/{vid}/view")
++    assert (await fan.delete(f"/api/v1/me/history/{b}")).status_code == 204
++    assert await history(fan) == ["a"]
++    assert (await fan.delete(f"/api/v1/me/history/{b}")).status_code == 204  # idempotent
++    assert (await fan.delete("/api/v1/me/history")).status_code == 204
++    assert await history(fan) == []
++    # Clearing the history does not touch the view counters.
++    assert await sql("SELECT views_count FROM videos WHERE id = :v", v=a) == [(1,)]
++
++
++# --- Shorts ---
++
++
++async def test_is_short_and_shorts_clause_agree(make_client: Make) -> None:
++    _, oid = await signup(make_client, "owner")
++    dims = [(1280, 720), (720, 1280), (720, 720), (1080, 1920)]
++    durations = [5, 180, 181, 600]
++    ids = []
++    for (w, h), d in itertools.product(dims, durations):
++        vid = await make_video(oid, f"{w}x{h}-{d}")
++        await set_dims(vid, w, h, d)
++        ids.append(vid)
++    async with get_engine().connect() as conn:
++        rows = (await conn.execute(select(Video.__table__).where(Video.id.in_(ids)))).all()
++        in_sql = set(
++            (await conn.execute(select(Video.id).where(Video.id.in_(ids), shorts_clause())))
++            .scalars()
++            .all()
++        )
++    shorts = {r.id for r in rows if is_short(SimpleNamespace(**r._mapping))}  # type: ignore[arg-type]
++    assert shorts == in_sql
++    assert len(shorts) == 4  # the two vertical sizes x {5 s, 180 s}
++
++
++async def test_feed_kind_separates_shorts(make_client: Make) -> None:
++    _, oid = await signup(make_client, "owner")
++    video = await make_video(oid, "regular")
++    short = await make_video(oid, "vertical")
++    await set_dims(video, 1280, 720, 42)
++    await set_dims(short, 720, 1280, 20)
++    anon = make_client()
++
++    async def titles(kind: str | None) -> list[str]:
++        params = {"kind": kind} if kind else {}
++        items = (await anon.get("/api/v1/feed", params=params)).json()["items"]
++        return sorted(i["title"] for i in items)
++
++    assert await titles(None) == ["regular", "vertical"]
++    assert await titles("videos") == ["regular"]
++    assert await titles("shorts") == ["vertical"]
++    assert (await anon.get("/api/v1/feed", params={"kind": "nope"})).status_code == 422
++    card = (await anon.get("/api/v1/feed", params={"kind": "shorts"})).json()["items"][0]
++    assert card["is_short"] is True
++
++
++def make_rotated_video() -> Path:
++    """Test-only helper (like make_video_file): 640x360 frames shown rotated by 90 degrees."""
++    src = make_video_file("landscape-frames.mp4", size="640x360", duration=3)
++    rotated = FIXTURES / "rotated.mp4"
++    if not rotated.exists():
++        subprocess.run(
++            ["ffmpeg", "-v", "error", "-y", "-display_rotation", "90", "-i", str(src),
++             "-c", "copy", str(rotated)],
++            check=True,
++        )  # fmt: skip
++    return rotated
++
++
++async def test_phone_video_with_rotation_becomes_a_vertical_short(
++    make_client: Make, worker_storage: Any, worker_db: Any
++) -> None:
++    # A phone stores portrait video as landscape frames + a display matrix (rotation 90).
++    rotated = make_rotated_video()
++    owner, _ = await signup(make_client, "owner")
++    vid = await upload_video(owner, rotated.read_bytes())
++    await run_one(worker_db)
++    [(status, w, h)] = await sql("SELECT status, width, height FROM videos WHERE id = :v", v=vid)
++    assert (status, w, h) == ("ready", 360, 640)  # displayed orientation, not coded frames
++    master = worker_storage.get_object(Bucket="media", Key=f"v/{vid}/master.m3u8")["Body"].read()
++    assert b"RESOLUTION=360x640" in master  # not squashed into 640x360
++    thumb = worker_storage.get_object(Bucket="media", Key=f"v/{vid}/thumb.jpg")["Body"].read()
++    assert Image.open(io.BytesIO(thumb)).size == (720, 1280)  # vertical cover for a Short
+diff --git a/backend/tests/test_web_security.py b/backend/tests/test_web_security.py
+index d6144c4..8653080 100644
+--- a/backend/tests/test_web_security.py
++++ b/backend/tests/test_web_security.py
+@@ -127,4 +127,5 @@ async def test_no_state_changing_get_endpoints(client: httpx.AsyncClient) -> Non
+         "/api/v1/moderation/hidden",
+         "/api/v1/moderation/users/{handle}",
+         "/api/v1/admin/audit",
++        "/api/v1/me/history",
+     }

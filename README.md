@@ -87,6 +87,10 @@ e2e создаёт на стенде свои аккаунты — запуск�
 - разные роли БД и ключи хранилища у api и worker; журнал модерации для API — только на добавление;
 - строгая CSP без inline-скриптов; контейнеры приложения без root, read-only, без capabilities (postgres — с минимальным набором capabilities для своего entrypoint).
 
+## Сдача
+
+Архив и финальная проверка на чистой ВМ — [docs/delivery.md](docs/delivery.md). Логи сессий с ИИ — [ai-sessions/](ai-sessions/).
+
 ## Эксплуатация
 
 Логи, бэкап и восстановление, обновление, частые проблемы — [docs/operations.md](docs/operations.md).
