@@ -33,6 +33,11 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 git clone --quiet --no-local "$ROOT" "$TMP/pogchamptube"
+# Keep every local branch (one per stage, merged with --no-ff), not only the current one.
+for branch in $(git for-each-ref --format='%(refname:short)' refs/heads); do
+    [ "$branch" = "$(git branch --show-current)" ] ||
+        git -C "$TMP/pogchamptube" branch --quiet "$branch" "origin/$branch"
+done
 git -C "$TMP/pogchamptube" remote remove origin  # no path of this machine in the archive
 
 PY=""
